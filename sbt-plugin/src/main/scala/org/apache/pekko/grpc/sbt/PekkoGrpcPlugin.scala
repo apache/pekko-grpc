@@ -25,6 +25,8 @@ import sbtcompat.PluginCompat._
 import sbtprotoc.ProtocPlugin
 import scalapb.ScalaPbCodeGenerator
 
+import scala.annotation.nowarn
+
 object PekkoGrpcPlugin extends AutoPlugin {
   import sbtprotoc.ProtocPlugin.autoImport._
 
@@ -109,6 +111,13 @@ object PekkoGrpcPlugin extends AutoPlugin {
       },
       PB.protocVersion := BuildInfo.googleProtocVersion)
 
+  // watchSources is deprecated since sbt 2.1 but is still what sbt 1.x expects here
+  @nowarn("cat=deprecation")
+  private def protoWatchSources: Setting[?] =
+    Defaults.ConfigZero / watchSources ++= Def.uncached {
+      (PB.recompile / sources).value.map(f => WatchSource(f))
+    }
+
   def configSettings(config: Configuration): Seq[Setting[?]] =
     inConfig(config)(
       (if (config == Compile || config == Test) Seq() // already supported by sbt-protoc by default
@@ -134,9 +143,7 @@ object PekkoGrpcPlugin extends AutoPlugin {
         },
         unmanagedResourceDirectories :=
           (unmanagedResourceDirectories.value ++ (PB.recompile / unmanagedResourceDirectories).value).distinct,
-        Defaults.ConfigZero / watchSources ++= Def.uncached {
-          (PB.recompile / sources).value.map(f => WatchSource(f))
-        },
+        protoWatchSources,
         pekkoGrpcGenerators := {
           generatorsFor(
             pekkoGrpcGeneratedSources.value,
