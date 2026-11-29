@@ -11,6 +11,9 @@
 
 To get started with Pekko gRPC read the @ref[client](../client/index.md) or @ref[server](../server/index.md) introductions.
 
+The sbt plugin supports sbt 1.x and sbt 2.x. Since Pekko gRPC 2.1.0, sbt 2.x builds need sbt 2.1.0 or later
+because the plugin, like the sbt-protoc version it depends on, is built with Scala 3.9.
+
 ## Configuring what to generate
 
 It can be configured to just generate either server or client like so:
