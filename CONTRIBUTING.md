@@ -68,7 +68,7 @@ The steps are exactly the same for everyone involved in the project (be it core 
 1. Once your feature is complete, prepare the commit following our [Creating Commits And Writing Commit Messages](#creating-commits-and-writing-commit-messages). For example, a good commit message would be: `Adding compression support for Manifests #22222` (note the reference to the ticket it aimed to resolve).
 1. Now it's finally time to [submit the Pull Request](https://help.github.com/articles/using-pull-requests)!
 1. For large PRs, we may ask you to submit an Apache Software Foundation [CLA](https://www.apache.org/licenses/contributor-agreements.html).
-1. Now both committers and interested people will review your code. This process is to ensure the code we merge is of the best possible quality, and that no silly mistakes slip through. You're expected to follow-up these comments by adding new commits to the same branch. The commit messages of those commits can be more lose, for example: `Removed debugging using printline`, as they all will be squashed into one commit before merging into the main branch.
+1. Now both committers and interested people will review your code. This process is to ensure the code we merge is of the best possible quality, and that no silly mistakes slip through. You're expected to follow-up these comments by adding new commits to the same branch. Keep those follow-up commits focused so reviewers can review each round.
     - The community and team are really nice people, so don't be afraid to ask follow up questions if you didn't understand some comment, or would like to clarify how to continue with a given feature. We're here to help, so feel free to ask and discuss any kind of questions you might have during review!
 1. After the review you should fix the issues as needed (pushing a new commit for new review etc.), iterating until the reviewers give their thumbs up–which is signalled usually by a comment saying `LGTM`, which means "Looks Good To Me". 
     - In general a PR is expected to get 2 LGTMs from the team before it is merged. If the PR is trivial, or under special circumstances (such as most of the team being on vacation, a PR was very thoroughly reviewed/tested and surely is correct) one LGTM may be fine as well.
@@ -206,6 +206,23 @@ maintainers can edit the final commit subject.
 
 For release-note PRs, keep `Release notes for <version>` in the PR title, substituting the actual version.
 The [release workflow](.github/workflows/stage-release-candidate.yml) looks for that exact wording.
+
+## Reviewing changes
+
+**Check new-file license headers before pushing or merging.** List added files separately against the
+target mainline (for example, `git diff --name-only --find-renames --diff-filter=A upstream/main...HEAD`).
+For stacked pull requests, also compare against the direct parent branch to identify the files added
+by this layer. Check the origin and header of each added file. New source and test files written
+independently must use the repository's standard ASF Apache-2.0 header without Akka attribution.
+Using an existing API or independently implementing equivalent behavior does not make a file
+Akka-derived. If you copy or adapt upstream code, check its license and preserve the required notices.
+Passing formatting, tests, or CI does not replace this check.
+
+**Keep a stack of focused commits during development and review.** Each commit should explain one
+coherent change. Append focused commits for review feedback so reviewers can see what changed
+since the previous round. Do not squash or force-push simply to tidy a branch under review.
+If the pull request is squash-merged, squash at merge time. For separately reviewable changes
+that depend on each other, use stacked pull requests and identify the order in the descriptions.
 
 ## Creating Commits And Writing Commit Messages
 
