@@ -101,6 +101,33 @@ project in Java and Scala respectively, with both sbt and Gradle configurations.
 - You can run the equivalent Scala tests by changing directory into the `plugin-tester-scala` dir
   - `./gradlew clean test -Dpekko.grpc.project.version=<version>`
 
+### Scala 2 optimizer
+
+The Scala 2 optimizer is disabled by default for development and ordinary CI builds. Inlining can
+leave stale method bodies during incremental compilation. Scala 3 builds are unchanged.
+
+Official snapshot and signed release candidate builds still enable the existing Scala 2 optimizer.
+For optimized local builds or binary reproducibility verification, start with a clean build and pass
+`-Dpekko.scala2.optimizer=true` to sbt:
+
+```sh
+# Build optimized jars locally without publishing.
+sbt -Dpekko.scala2.optimizer=true clean package
+# Verify Scala 2.13 jars from the RC tag. Substitute the version from the vote.
+sbt -Dpekko.scala2.optimizer=true \
+  'set ThisBuild / version := "<staged-version>"' '++2.13' clean reproducibleBuildsCheck
+```
+
+Use the staged release version from the vote, not the tag or its RC suffix. For manual release staging, use
+the same option with the clean `+publishSigned` build in the
+[Pekko release process][pekko-release-staging].
+The presence of `-Dpekko.no.inline` still disables the optimizer even when opt-in is set.
+
+For individual gRPC artifacts, use the project and Scala axis selected in the release workflow. The Scala 2.12
+sbt and Maven plugin artifacts also use this option. The separately built Gradle plugin is unchanged.
+
+[pekko-release-staging]: https://github.com/apache/pekko-site/wiki/Pekko-Release-Process
+
 ## License
 
 Pekko gRPC is Open Source and available under the Apache 2 License.

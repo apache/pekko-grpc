@@ -40,9 +40,9 @@ jobs:
           scala_213="$(bash .github/scripts/resolve-scala-version.sh scala213)"
           scala_3="$(bash .github/scripts/resolve-scala-version.sh scala3)"
           cp .jvmopts-ci .jvmopts
-          sbt +publish
-          sbt "++${scala_212}!" maven-plugin/publish
-          sbt "++${scala_213}!" codegen/publish
+          sbt -Dpekko.scala2.optimizer=true +publish
+          sbt -Dpekko.scala2.optimizer=true "++${scala_212}!" maven-plugin/publish
+          sbt -Dpekko.scala2.optimizer=true "++${scala_213}!" codegen/publish
           sbt "++${scala_3}!" codegen/publish
         env:
           NEXUS_USER: ${{ secrets.NEXUS_USER }}

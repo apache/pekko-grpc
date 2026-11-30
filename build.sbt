@@ -32,6 +32,10 @@ commands := commands.value.filterNot { command =>
 
 ThisBuild / reproducibleBuildsCheckResolver := Resolver.ApacheMavenStagingRepo
 
+// Scala 2 inlining can leave stale method bodies after incremental compilation.
+ThisBuild / pekkoInlineEnabled :=
+  sys.props.get("pekko.scala2.optimizer").contains("true") && !sys.props.contains("pekko.no.inline")
+
 // So that gRPC is properly styled
 ThisBuild / apacheSonatypeArtifactNameProcessor := apacheSonatypeArtifactNameProcessor.value.andThen {
   _.replaceAll("Grpc", "gRPC")
