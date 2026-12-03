@@ -127,6 +127,12 @@ To set a floor for every TLS client in the JVM rather than per gRPC client, the 
 that. It only applies to the JDK's own TLS implementation, so it is ignored when the `netty` backend
 uses the OpenSSL provider (`ssl-provider = "openssl"`).
 
+## ML-KEM key exchange
+
+Whether a client can use a hybrid ML-KEM key exchange depends on its backend and on the TLS implementation of your
+Java runtime. See @ref[ML-KEM key exchange](../ml-kem.md) for what each backend does by default, and for how to
+prefer or require ML-KEM with the `SSLContext` of another JSSE provider.
+
 ## Maximum inbound message size
 
 Inbound gRPC messages are limited to 4 MiB by default, matching the grpc-java default; larger messages

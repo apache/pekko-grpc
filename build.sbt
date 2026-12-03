@@ -339,6 +339,8 @@ lazy val docs = Project(id = "docs", base = file("docs"))
       "pekko.version" -> Dependencies.Versions.pekko,
       "pekko-http.version" -> Dependencies.Versions.pekkoHttp,
       "grpc.version" -> Dependencies.Versions.grpc,
+      "bouncycastle.version" -> Dependencies.Versions.bouncyCastle,
+      "conscrypt.version" -> Dependencies.Versions.conscrypt,
       "project.url" -> "https://pekko.apache.org/docs/pekko-grpc/current/",
       "canonical.base_url" -> "https://pekko.apache.org/docs/pekko-grpc/current",
       "scaladoc.scala.base_url" -> "https://www.scala-lang.org/api/current/",
