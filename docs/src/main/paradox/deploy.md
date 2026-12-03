@@ -17,6 +17,9 @@ Remember that the cleartext HTTP/2 "h2c with prior knowledge" protocol is not co
 
 To deploy your gRPC service over a HTTPS connection you will have to use an @apidoc[HttpsConnectionContext] as described in the @extref[Pekko-HTTP documentation](pekko-http:server-side/server-https-support.html).
 
+For a hybrid ML-KEM key exchange, which protects recorded traffic against being decrypted later by a quantum computer,
+see @ref[ML-KEM key exchange](ml-kem.md).
+
 ## Example: Kubernetes
 
 As an example, [pekko-grpc-sample-kubernetes-scala](https://pekko.apache.org/docs/pekko-samples/current/pekko-sample-grpc-kubernetes-scala/) is a complete project consisting of two applications (a gRPC service and an HTTP service that consumes the gRPC service) that can be deployed together in Kubernetes.
