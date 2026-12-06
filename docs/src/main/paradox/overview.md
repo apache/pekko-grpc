@@ -28,9 +28,9 @@ It features:
     - The service API as a @scala[Scala trait]@java[Java interface] using Pekko Stream `Source`s
     - On the @ref[server side](server/index.md), code to create a Pekko HTTP route based on your implementation of the service
     - On the @ref[client side](client/index.md) side, a client for the service
- * gRPC Runtime implementation that uses 
-    - @extref[Pekko HTTP/2 support](pekko-http:server-side/http2.html) for the server side and 
-    - `grpc-netty-shaded` for the client side.
+ * gRPC runtime implementation that uses:
+    - @extref[Pekko HTTP/2 support](pekko-http:server-side/http2.html) on the server side.
+    - `grpc-netty-shaded` by default on the client side, with an experimental Pekko HTTP backend available.
  * Support for @ref[sbt](buildtools/sbt.md), @ref[gradle](buildtools/gradle.md), @ref[Maven](buildtools/maven.md),
    and the [Play Framework](https://github.com/playframework/play-grpc).
 
@@ -44,6 +44,5 @@ Pekko gRPC is still under development.
 
 Both client- and server-side APIs are based on Pekko Streams.
 
-The client side is currently implemented on top of [io.grpc:grpc-netty-shaded](https://mvnrepository.com/artifact/io.grpc/grpc-netty-shaded).
-
-Later versions may replace this by [io.grpc:grpc-core](https://mvnrepository.com/artifact/io.grpc/grpc-core) and Pekko HTTP, when Pekko HTTP offers HTTP/2 client support.
+To try the experimental client backend, set `backend = "pekko-http"` in your
+@ref[client configuration](client/configuration.md).
