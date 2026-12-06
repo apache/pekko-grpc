@@ -51,6 +51,9 @@ import scala.util.control.NonFatal
 @InternalApi
 object PekkoHttpClientUtils {
 
+  private val RpcMethodName =
+    java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*/[A-Za-z_][A-Za-z0-9_]*")
+
   /**
    * INTERNAL API
    */
@@ -182,19 +185,21 @@ object PekkoHttpClientUtils {
         implicit val serializer: ProtobufSerializer[I] = descriptor
         val deserializer: ProtobufSerializer[O] = descriptor
         val scheme = if (settings.useTls) "https" else "http"
+        val rpcMethod = descriptor.getFullMethodName
         val httpRequest = GrpcRequestHelpers(
           Uri(
             s"${scheme}://${settings.overrideAuthority.getOrElse(settings.serviceName)}/" +
-            descriptor.getFullMethodName),
+            rpcMethod),
           GrpcEntityHelpers.metadataHeaders(headers.entries) ++ timeoutHeader(options),
           source)
         applyDeadline(
-          responseToSource(
-            httpRequest.uri,
+          responseToSourceWithDiagnostics(
             singleRequest(httpRequest),
             deserializer,
             settings.maxInboundMessageSize,
-            streamingResponse),
+            streamingResponse,
+            rpcMethod,
+            log),
           options)
       }
     }
@@ -341,11 +346,22 @@ object PekkoHttpClientUtils {
    */
   @InternalApi
   def responseToSource[O](
-      requestUri: Uri,
       response: Future[HttpResponse],
       deserializer: ProtobufSerializer[O],
       maxInboundMessageSize: Int = AbstractGrpcProtocol.DefaultMaxInboundMessageSize,
       streamingResponse: Boolean = false)(
+      implicit ec: ExecutionContext,
+      mat: Materializer): Source[O, Future[GrpcResponseMetadata]] =
+    responseToSourceWithDiagnostics(response, deserializer, maxInboundMessageSize, streamingResponse, "",
+      pekko.event.NoLogging)
+
+  private def responseToSourceWithDiagnostics[O](
+      response: Future[HttpResponse],
+      deserializer: ProtobufSerializer[O],
+      maxInboundMessageSize: Int,
+      streamingResponse: Boolean,
+      rpcMethod: String,
+      log: LoggingAdapter)(
       implicit ec: ExecutionContext,
       mat: Materializer): Source[O, Future[GrpcResponseMetadata]] = {
     Source.lazyFutureSource[O, Future[GrpcResponseMetadata]](() => {
@@ -353,7 +369,7 @@ object PekkoHttpClientUtils {
         {
           if (response.status != StatusCodes.OK) {
             response.entity.discardBytes()
-            val failure = mapToStatusException(requestUri, response, Seq.empty)
+            val failure = mapToStatusException(response, Seq.empty, rpcMethod, log)
             Source.failed(failure).mapMaterializedValue(_ => FastFuture.failed(failure))
           } else {
             Codecs.detect(response) match {
@@ -363,7 +379,7 @@ object PekkoHttpClientUtils {
                 val trailerPromise = Promise[Seq[HttpHeader]]()
                 // Completed with success or failure based on grpc-status and grpc-message trailing headers
                 val completionFuture: Future[Unit] =
-                  trailerPromise.future.flatMap(trailers => parseResponseStatus(requestUri, response, trailers))
+                  trailerPromise.future.flatMap(trailers => parseResponseStatus(response, trailers, rpcMethod, log))
 
                 val responseData =
                   response.entity match {
@@ -386,7 +402,7 @@ object PekkoHttpClientUtils {
                       Source.single[ByteString](data)
                     case _ =>
                       response.entity.discardBytes()
-                      throw mapToStatusException(requestUri, response, Seq.empty)
+                      throw mapToStatusException(response, Seq.empty, rpcMethod, log)
                   }
                 val baseFlow = responseData
                   // This never adds any data to the stream, but makes sure it fails with the correct error code if applicable
@@ -431,35 +447,36 @@ object PekkoHttpClientUtils {
     })
   }.mapMaterializedValue(_.flatten)
 
-  private def parseResponseStatus(requestUri: Uri, response: HttpResponse, trailers: Seq[HttpHeader]): Future[Unit] = {
+  private def parseResponseStatus(
+      response: HttpResponse,
+      trailers: Seq[HttpHeader],
+      rpcMethod: String,
+      log: LoggingAdapter): Future[Unit] = {
     val allHeaders = response.headers ++ trailers
     allHeaders.find(_.name == "grpc-status").map(_.value) match {
       case Some("0") =>
         FastFuture.successful(())
       case _ =>
-        FastFuture.failed(mapToStatusException(requestUri, response, trailers))
+        FastFuture.failed(mapToStatusException(response, trailers, rpcMethod, log))
     }
   }
 
   private def mapToStatusException(
-      requestUri: Uri,
       response: HttpResponse,
-      trailers: Seq[HttpHeader]): StatusRuntimeException = {
+      trailers: Seq[HttpHeader],
+      rpcMethod: String,
+      log: LoggingAdapter): StatusRuntimeException = {
     val allHeaders = response.headers ++ trailers
     val metadata: io.grpc.Metadata = metadataOf(allHeaders)
-    allHeaders.find(_.name == "grpc-status").map(_.value) match {
+    val status = allHeaders.find(_.name == "grpc-status").map(_.value) match {
       case None =>
-        new StatusRuntimeException(
-          mapHttpStatus(response)
-            .withDescription("No grpc-status found")
-            .augmentDescription(s"When calling rpc service: ${requestUri.toString()}"),
-          metadata)
+        mapHttpStatus(response).withDescription("No grpc-status found")
       case Some(statusCode) =>
         // grpc-message travels UTF-8 percent-encoded on the wire, so it has to be decoded
         // before it reaches the caller. The server side encodes it in `Status-Message`.
         val description =
           allHeaders.find(_.name == "grpc-message").map(h => PercentEncoding.Decoder.decode(h.value))
-        val status = statusCodeOf(statusCode) match {
+        statusCodeOf(statusCode) match {
           case Some(code) =>
             Status.fromCodeValue(code).withDescription(description.orNull)
           case None =>
@@ -467,9 +484,12 @@ object PekkoHttpClientUtils {
             // error to report, not an exception to throw at the caller
             Status.INTERNAL.withDescription(s"Invalid grpc-status [$statusCode] in response")
         }
-        new StatusRuntimeException(status.augmentDescription(s"When calling rpc service: ${requestUri.toString()}"),
-          metadata)
     }
+    // The URI and response details may be sensitive. Log only a protobuf service/method
+    // identifier and the status code, and keep the original exception unchanged.
+    if (log.isDebugEnabled && RpcMethodName.matcher(rpcMethod).matches())
+      log.debug("gRPC call [{}] failed with status [{}]", rpcMethod, status.getCode)
+    new StatusRuntimeException(status, metadata)
   }
 
   /**
