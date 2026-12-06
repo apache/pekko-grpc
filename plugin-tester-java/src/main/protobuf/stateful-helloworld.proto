@@ -1,5 +1,7 @@
 syntax = "proto3";
 
+import "echo.proto";
+
 option java_multiple_files = true;
 option java_package = "example.myapp.statefulhelloworld.grpc";
 option java_outer_classname = "HelloWorldProto";
@@ -36,3 +38,8 @@ message ChangeRequest {
 message ChangeResponse {
 }
 //#messages
+
+// This type is used by CrossRootImportWitness to check imports across the two proto roots.
+message CrossRootImportProbe {
+    .echo.EchoMessage imported = 1;
+}
