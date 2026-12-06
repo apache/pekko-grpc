@@ -73,7 +73,10 @@ Default request metadata, for example for authentication, can be provided throug
 In some cases you will want to provide specific metadata to a single request, this can be done through the "lifted"
 client API, each method of the service has an empty parameter list version (`.sayHello()`) on the client returning a @apidoc[SingleResponseRequestBuilder] or @apidoc[StreamResponseRequestBuilder].
 
-@scala[If a reserved RPC's Scala fallback name (such as `closeMethod` for `Close`) matches another RPC's literal Scala method name, the generator adds an unused numeric suffix to the fallback, or only to its parameterless accessor when the request methods can still overload. Adding another conflicting RPC can change the Scala suffix, but the RPC names on the wire do not change.]
+@scala[An RPC named `Close` normally generates `closeMethod`, leaving `close()` available to close the client.
+If the service also declares `CloseMethod`, use ``client.`closeMethod-rpc-Close`()`` and ``client.`closeMethod-rpc-CloseMethod`()`` for the two request builders.
+Methods that take a request keep the overloaded name `closeMethod` when their parameter types differ after JVM erasure; otherwise they use the same aliases as the builders.
+When an added RPC makes a signature ambiguous, update calls to that signature after regenerating the code. Adding `CloseMethod2` does not change either alias. The RPC names on the wire are unchanged.]
 
 After adding the required metadata the request is done by calling `invoke` with the request parameters.
 
