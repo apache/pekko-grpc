@@ -40,18 +40,18 @@ class JGreeterServiceSpec extends Matchers with AnyWordSpecLike with BeforeAndAf
     val conf = ConfigFactory
       .parseString("pekko.http.server.enable-http2 = on")
       .withFallback(ConfigFactory.defaultApplication())
-    val sys = ActorSystem("GreeterServer", conf)
-    // make sure servers are bound before using client
-    GreeterServer.run(sys).toCompletableFuture.get
-    PowerGreeterServer.run(sys).toCompletableFuture.get
-    sys
+    ActorSystem("GreeterServer", conf)
   }
+
+  private val serverPorts = Seq(
+    GreeterServer.run(serverSystem, 0).toCompletableFuture.get.localAddress.getPort,
+    PowerGreeterServer.run(serverSystem, 0).toCompletableFuture.get.localAddress.getPort)
 
   val clientSystem = ActorSystem("GreeterClient")
 
   implicit val ec: ExecutionContext = clientSystem.dispatcher
 
-  val clients = Seq(8090, 8091).map { port =>
+  val clients = serverPorts.map { port =>
     GreeterServiceClient.create(GrpcClientSettings.connectToServiceAt("127.0.0.1", port).withTls(false), clientSystem)
   }
 

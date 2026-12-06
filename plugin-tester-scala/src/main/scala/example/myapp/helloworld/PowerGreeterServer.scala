@@ -23,7 +23,9 @@ import example.myapp.helloworld.grpc._
 import scala.concurrent.{ ExecutionContext, Future }
 
 class PowerGreeterServer(system: ActorSystem) {
-  def run(): Future[Http.ServerBinding] = {
+  def run(): Future[Http.ServerBinding] = run(8081)
+
+  private[helloworld] def run(port: Int): Future[Http.ServerBinding] = {
     // Pekko boot up code
     implicit val sys: ActorSystem = system
     implicit val ec: ExecutionContext = sys.dispatcher
@@ -32,8 +34,8 @@ class PowerGreeterServer(system: ActorSystem) {
     val service: HttpRequest => Future[HttpResponse] =
       GreeterServicePowerApiHandler(new PowerGreeterServiceImpl())
 
-    // Bind service handler servers to localhost:8080/8081
-    val binding = Http().newServerAt("127.0.0.1", 8081).bind(service)
+    // Bind the service handler on the requested loopback port.
+    val binding = Http().newServerAt("127.0.0.1", port).bind(service)
 
     // report successful binding
     binding.foreach { binding => println(s"gRPC server bound to: ${binding.localAddress}") }
