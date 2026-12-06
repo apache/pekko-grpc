@@ -54,3 +54,22 @@ message HelloReply {
 }
 //#messages
 //#walkthrough
+
+// Distinct wire names that collide with the generated Scala client lifecycle fallback.
+service RpcNameCollision {
+    rpc Close (HelloRequest) returns (HelloReply) {}
+    rpc CloseMethod (HelloRequest) returns (HelloReply) {}
+    rpc CloseMethod2 (HelloRequest) returns (HelloReply) {}
+}
+
+// Distinct parameter types already allow these methods to be overloaded on the server.
+service RpcNameOverload {
+    rpc Close (HelloRequest) returns (HelloReply) {}
+    rpc CloseMethod (HelloReply) returns (HelloReply) {}
+}
+
+// The input message types differ, but both Scala parameters erase to Source.
+service RpcNameStreamingCollision {
+    rpc Close (stream HelloRequest) returns (HelloReply) {}
+    rpc CloseMethod (stream HelloReply) returns (HelloReply) {}
+}

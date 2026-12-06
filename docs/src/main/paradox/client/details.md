@@ -73,6 +73,8 @@ Default request metadata, for example for authentication, can be provided throug
 In some cases you will want to provide specific metadata to a single request, this can be done through the "lifted"
 client API, each method of the service has an empty parameter list version (`.sayHello()`) on the client returning a @apidoc[SingleResponseRequestBuilder] or @apidoc[StreamResponseRequestBuilder].
 
+@scala[If a reserved RPC's Scala fallback name (such as `closeMethod` for `Close`) matches another RPC's literal Scala method name, the generator adds an unused numeric suffix to the fallback, or only to its parameterless accessor when the request methods can still overload. Adding another conflicting RPC can change the Scala suffix, but the RPC names on the wire do not change.]
+
 After adding the required metadata the request is done by calling `invoke` with the request parameters.
 
 Notice: method `addHeader` return a new object, you should use it like `String` or use it in the chain structure.
