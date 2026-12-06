@@ -56,7 +56,8 @@ Java
 
 ### Tying it all together
 
-Finally we can combine the routes and serve them. Remember we need to use `bindAndHandleAsync` to enable HTTP/2 support:
+Bind the combined route with `newServerAt(...).bind(...)`. The examples enable HTTP/2 for
+native gRPC by setting `pekko.http.server.enable-http2 = on`:
 
 Scala
 :  @@snip [AuthenticatedGreeterServer.scala](/plugin-tester-scala/src/main/scala/example/myapp/helloworld/AuthenticatedGreeterServer.scala) { #combined }
