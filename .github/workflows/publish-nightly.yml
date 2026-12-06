@@ -36,14 +36,12 @@ jobs:
 
       - name: Publish
         run: |-
-          scala_212="$(bash .github/scripts/resolve-scala-version.sh scala212)"
           scala_213="$(bash .github/scripts/resolve-scala-version.sh scala213)"
-          scala_3="$(bash .github/scripts/resolve-scala-version.sh scala3)"
           cp .jvmopts-ci .jvmopts
-          sbt +publish
-          sbt "++${scala_212}!" maven-plugin/publish
+          # Both Scala versions build the same unsuffixed Maven plugin artifact. Stage only Scala 2.12.
+          sbt 'set LocalProject("maven-plugin") / publish / skip := (LocalProject("maven-plugin") / scalaBinaryVersion).value != "2.12"' +publish
+          # The Scala 2.13 codegen variant is not included in +publish.
           sbt "++${scala_213}!" codegen/publish
-          sbt "++${scala_3}!" codegen/publish
         env:
           NEXUS_USER: ${{ secrets.NEXUS_USER }}
           NEXUS_PW: ${{ secrets.NEXUS_PW }}

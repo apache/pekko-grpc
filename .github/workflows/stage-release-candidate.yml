@@ -217,24 +217,21 @@ jobs:
       # We intentionally do not use the Coursier cache for release candidates,
       # to reduce attack surface
 
-      # Need to check the Scala 2.13 and Scala 3.3 versions used below
-      # before doing a release candidate 
-
       # It would be better to split this into 3 steps, where only the first
       # uses sbt and the signing/staging are done with well-known tools
       # reducing attack surface, but this seems to be the state of the art:
       - name: Build, sign and stage artifacts
         run: |-
           VERSION=$(echo $REF | sed -e "s/.\(.*\)-.*/\\1/")
-          scala_212="$(bash .github/scripts/resolve-scala-version.sh scala212)"
           scala_213="$(bash .github/scripts/resolve-scala-version.sh scala213)"
-          scala_3="$(bash .github/scripts/resolve-scala-version.sh scala3)"
           echo "$PEKKO_GPG_SECRET_KEY" | gpg --batch --import --import-options import-show
 
-          sbt "set ThisBuild / version := \"$VERSION\"; +publishSigned"
-          sbt "set ThisBuild / version := \"$VERSION\"; ++${scala_212}! maven-plugin/publishSigned"
+          # Both Scala versions build the same unsuffixed Maven plugin artifact. Stage only Scala 2.12.
+          sbt "set ThisBuild / version := \"$VERSION\"" \
+            'set LocalProject("maven-plugin") / publish / skip := (LocalProject("maven-plugin") / scalaBinaryVersion).value != "2.12"' \
+            +publishSigned
+          # The Scala 2.13 codegen variant is not included in +publishSigned.
           sbt "set ThisBuild / version := \"$VERSION\"; ++${scala_213}! codegen/publishSigned"
-          sbt "set ThisBuild / version := \"$VERSION\"; ++${scala_3}! codegen/publishSigned"
           sbt "set ThisBuild / version := \"$VERSION\"; sonatypePrepare; set ThisBuild / version := \"$VERSION\"; sonatypeBundleUpload; sonatypeClose"
         env:
           REF: ${{ github.ref_name }}
