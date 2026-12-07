@@ -37,7 +37,9 @@ object GreeterServer {
 }
 
 class GreeterServer(system: ActorSystem) {
-  def run(): Future[Http.ServerBinding] = {
+  def run(): Future[Http.ServerBinding] = run(8080)
+
+  private[helloworld] def run(port: Int): Future[Http.ServerBinding] = {
     // Pekko boot up code
     implicit val sys: ActorSystem = system
     implicit val ec: ExecutionContext = sys.dispatcher
@@ -46,8 +48,8 @@ class GreeterServer(system: ActorSystem) {
     val service: HttpRequest => Future[HttpResponse] =
       GreeterServiceHandler(new GreeterServiceImpl())
 
-    // Bind service handler servers to localhost:8080/8081
-    val binding = Http().newServerAt("127.0.0.1", 8080).bind(service)
+    // Bind the service handler on the requested loopback port.
+    val binding = Http().newServerAt("127.0.0.1", port).bind(service)
 
     // report successful binding
     binding.foreach { binding => println(s"gRPC server bound to: ${binding.localAddress}") }
