@@ -44,5 +44,10 @@ Pekko gRPC is still under development.
 
 Both client- and server-side APIs are based on Pekko Streams.
 
-To try the experimental client backend, set `backend = "pekko-http"` in your
-@ref[client configuration](client/configuration.md).
+To try the experimental Pekko HTTP backend for one client, set
+`pekko.grpc.client."<client-name>".backend = "pekko-http"`, replacing `<client-name>` with the
+client's configuration name. To change the default, set
+`pekko.grpc.client."*".backend = "pekko-http"`.
+
+If you configure a client in code, call `settings.withBackend("pekko-http")` on its
+`GrpcClientSettings`. See the @ref[client configuration guide](client/configuration.md).
