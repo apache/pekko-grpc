@@ -53,6 +53,10 @@ object Dependencies {
     val scalaTest = "3.2.20"
 
     val maven = "3.10.2"
+
+    // for the ML-KEM key exchange examples, which run as tests
+    val bouncyCastle = "1.87"
+    val conscrypt = "2.10.0"
   }
 
   object Compile {
@@ -86,6 +90,12 @@ object Dependencies {
     final val Test = sbt.Test
     val scalaTest = "org.scalatest" %% "scalatest" % Versions.scalaTest % Test
     val scalaTestPlusJunit = "org.scalatestplus" %% "junit-4-13" % (Versions.scalaTest + ".0") % Test
+
+    // for the ML-KEM key exchange examples, which run as tests
+    val bcprov = "org.bouncycastle" % "bcprov-jdk18on" % Versions.bouncyCastle % Test
+    val bctls = "org.bouncycastle" % "bctls-jdk18on" % Versions.bouncyCastle % Test
+    val bcpkix = "org.bouncycastle" % "bcpkix-jdk18on" % Versions.bouncyCastle % Test
+    val conscrypt = "org.conscrypt" % "conscrypt-openjdk-uber" % Versions.conscrypt % Test
   }
 
   // JUnit Jupiter dependencies - versions derived from the sbt-jupiter-interface plugin settings
@@ -167,6 +177,10 @@ object Dependencies {
     Runtime.logback,
     Test.scalaTest,
     Test.scalaTestPlusJunit,
+    Test.bcprov,
+    Test.bctls,
+    Test.bcpkix,
+    Test.conscrypt,
     Protobuf.googleCommonProtos) ++ junitJupiterTestDeps.value
 
   lazy val benchmarks = l ++= Seq(

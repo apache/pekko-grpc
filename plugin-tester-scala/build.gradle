@@ -35,6 +35,11 @@ dependencies {
   testImplementation "org.apache.pekko:pekko-stream-testkit_${scalaBinaryVersion}:${pekkoVersion}"
   testImplementation "org.scalatest:scalatest_${scalaBinaryVersion}:3.2.20"
   testImplementation "org.scalatestplus:junit-4-13_${scalaBinaryVersion}:3.2.20.0"
+  // for the ML-KEM key exchange examples, which run as tests
+  testImplementation "org.bouncycastle:bcprov-jdk18on:1.87"
+  testImplementation "org.bouncycastle:bctls-jdk18on:1.87"
+  testImplementation "org.bouncycastle:bcpkix-jdk18on:1.87"
+  testImplementation "org.conscrypt:conscrypt-openjdk-uber:2.10.0"
 }
 
 tasks.withType(Copy).configureEach {
