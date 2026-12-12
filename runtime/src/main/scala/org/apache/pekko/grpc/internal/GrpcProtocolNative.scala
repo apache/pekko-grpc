@@ -42,6 +42,21 @@ object GrpcProtocolNative extends AbstractGrpcProtocol("grpc") {
   override protected def writer(codec: Codec) =
     AbstractGrpcProtocol.writer(this, codec, encodeFrame(codec, _), encodeDataToResponse(codec))
 
+  // Keep gzip as the response encoding. Only the compressed flag and bytes of
+  // each data frame vary; the negotiated writer still handles the trailers.
+  private[grpc] def gzipWriterWithThreshold(minSize: Int): GrpcProtocolWriter = {
+    val gzip = newWriter(Gzip)
+    val plain = newWriter(Identity)
+    def select(frame: OutboundFrame): GrpcProtocolWriter = frame match {
+      case DataFrame(data) if data.length < minSize                                               => plain
+      case DeferredDataFrame(element, serializer) if serializer.serializedSize(element) < minSize => plain
+      case _                                                                                      => gzip
+    }
+    gzip.copy(
+      encodeFrame = frame => select(frame).encodeFrame(frame),
+      encodeDataToResponse = (frame, headers, trailer) => select(frame).encodeDataToResponse(frame, headers, trailer))
+  }
+
   override protected def reader(codec: Codec, maxInboundMessageSize: Int): GrpcProtocolReader =
     AbstractGrpcProtocol.reader(codec, decodeFrame, maxInboundMessageSize = maxInboundMessageSize)
 
