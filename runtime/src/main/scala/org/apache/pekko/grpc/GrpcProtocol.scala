@@ -27,7 +27,8 @@ import pekko.grpc.internal.{
   Codecs,
   GrpcProtocolNative,
   GrpcProtocolWeb,
-  GrpcProtocolWebText
+  GrpcProtocolWebText,
+  Gzip
 }
 import pekko.http.javadsl.{ model => jmodel }
 import pekko.http.scaladsl.model.HttpEntity.ChunkStreamPart
@@ -212,8 +213,13 @@ object GrpcProtocol {
       request: jmodel.HttpRequest,
       settings: GrpcServerSettings): Option[(Try[GrpcProtocolReader], GrpcProtocolWriter)] =
     detect(request).map { variant =>
-      (Codecs.detect(request).map(variant.newReader(_, settings.maxInboundMessageSize)),
-        variant.newWriter(Codecs.negotiate(request)))
+      val reader = Codecs.detect(request).map(variant.newReader(_, settings.maxInboundMessageSize))
+      val codec = Codecs.negotiate(request)
+      val writer =
+        if (settings.responseGzipMinSize > 0 && (variant eq GrpcProtocolNative) && (codec eq Gzip))
+          settings.responseGzipWriter
+        else variant.newWriter(codec)
+      (reader, writer)
     }
 
 }

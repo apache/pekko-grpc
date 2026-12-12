@@ -12,7 +12,7 @@ package org.apache.pekko.grpc
 import org.apache.pekko
 import pekko.actor.ClassicActorSystemProvider
 import pekko.annotation.{ ApiMayChange, InternalApi }
-import pekko.grpc.internal.AbstractGrpcProtocol
+import pekko.grpc.internal.{ AbstractGrpcProtocol, GrpcProtocolNative }
 
 import com.typesafe.config.{ Config, ConfigFactory }
 
@@ -51,7 +51,10 @@ object GrpcServerSettings {
         else AbstractGrpcProtocol.DefaultMaxInboundMessageSize,
       enforceDeadline =
         if (config.hasPath("enforce-deadline")) config.getBoolean("enforce-deadline")
-        else true)
+        else true,
+      responseGzipMinSize =
+        if (config.hasPath("response-gzip-min-size")) config.getInt("response-gzip-min-size")
+        else 0)
 }
 
 /**
@@ -64,7 +67,18 @@ object GrpcServerSettings {
 @ApiMayChange
 final class GrpcServerSettings private (
     val maxInboundMessageSize: Int,
-    val enforceDeadline: Boolean) {
+    val enforceDeadline: Boolean,
+    val responseGzipMinSize: Int) {
+
+  // Keep the old JVM constructor descriptor for already compiled callers.
+  private[grpc] def this(maxInboundMessageSize: Int, enforceDeadline: Boolean) =
+    this(maxInboundMessageSize, enforceDeadline, 0)
+
+  require(responseGzipMinSize >= 0, s"responseGzipMinSize must be non-negative, was [$responseGzipMinSize]")
+
+  // Construct this only for a service that opted in and actually negotiated gzip.
+  private[grpc] lazy val responseGzipWriter: GrpcProtocol.GrpcProtocolWriter =
+    GrpcProtocolNative.gzipWriterWithThreshold(responseGzipMinSize)
 
   require(
     maxInboundMessageSize > 0,
@@ -91,11 +105,22 @@ final class GrpcServerSettings private (
   def withEnforceDeadline(value: Boolean): GrpcServerSettings =
     copy(enforceDeadline = value)
 
+  /**
+   * Minimum serialized message size in bytes for gzip on native gRPC responses.
+   * Zero (the default) compresses every message when gzip was negotiated.
+   * This does not change the negotiated encoding or affect gRPC-Web.
+   * @since 2.1.0
+   */
+  def withResponseGzipMinSize(value: Int): GrpcServerSettings =
+    copy(responseGzipMinSize = value)
+
   private def copy(
       maxInboundMessageSize: Int = maxInboundMessageSize,
-      enforceDeadline: Boolean = enforceDeadline): GrpcServerSettings =
-    new GrpcServerSettings(maxInboundMessageSize = maxInboundMessageSize, enforceDeadline = enforceDeadline)
+      enforceDeadline: Boolean = enforceDeadline,
+      responseGzipMinSize: Int = responseGzipMinSize): GrpcServerSettings =
+    new GrpcServerSettings(maxInboundMessageSize, enforceDeadline, responseGzipMinSize)
 
   override def toString: String =
-    s"GrpcServerSettings(maxInboundMessageSize=$maxInboundMessageSize, enforceDeadline=$enforceDeadline)"
+    s"GrpcServerSettings(maxInboundMessageSize=$maxInboundMessageSize, enforceDeadline=$enforceDeadline, " +
+    s"responseGzipMinSize=$responseGzipMinSize)"
 }
