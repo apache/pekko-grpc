@@ -25,6 +25,6 @@ import pekko.grpc.PekkoGrpcGenerated
 @@PekkoGrpcGenerated
 trait @{service.name}PowerApi {
   @for(method <- service.methods) {
-  def @{method.nameSafe}(in: @method.parameterType, metadata: pekko.grpc.scaladsl.Metadata): @method.returnType
+  def @{service.requestMethodName(method)}(in: @method.parameterType, metadata: pekko.grpc.scaladsl.Metadata): @method.returnType
   }
 }
