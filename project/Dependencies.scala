@@ -26,7 +26,7 @@ object Dependencies {
     // read the plugin's TASTy files and loading a build that uses the plugin fails with
     // "Forward incompatible TASTy file". Keep in sync with sbt 2.x, not with scala3Next.
     // It must also not be older than the Scala version sbt-protoc's sbt 2.x artifact is built
-    // with (sbt-protoc 1.1.0-RC3 is built with 3.9.0 for sbt 2.1.0).
+    // with (sbt-protoc 1.1.0 is built with 3.9.0 for sbt 2.1.0).
     val scala3ForSbtPlugin = "3.9.0"
 
     // the order in the list is important because the head will be considered the default.
