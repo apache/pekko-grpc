@@ -32,7 +32,7 @@ abstract class Codec {
    * `uncompress(bytes, maxDecompressedSize)`, which fails with `RESOURCE_EXHAUSTED`
    * instead of allocating without bound.
    */
-  @deprecated("Use uncompress(bytes, maxDecompressedSize), which bounds the decompressed size", "2.0.0")
+  @deprecated("Use uncompress(bytes, maxDecompressedSize), which bounds the decompressed size", "1.3.0")
   def uncompress(bytes: ByteString): ByteString
 
   /**
@@ -44,7 +44,7 @@ abstract class Codec {
    */
   @deprecated(
     "Use uncompress(compressedBitSet, bytes, maxDecompressedSize), which bounds the decompressed size",
-    "2.0.0")
+    "1.3.0")
   def uncompress(compressedBitSet: Boolean, bytes: ByteString): ByteString
 
   /**
