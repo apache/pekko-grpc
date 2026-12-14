@@ -59,7 +59,7 @@ object GrpcServerSettings {
  *
  * Read from `pekko.grpc.server` in the actor system's configuration.
  *
- * @since 2.0.0
+ * @since 1.3.0
  */
 @ApiMayChange
 final class GrpcServerSettings private (
@@ -74,7 +74,7 @@ final class GrpcServerSettings private (
    * Maximum allowed size for inbound gRPC messages (in bytes).
    * Applies to the decompressed message size. Messages exceeding this limit
    * will be rejected with RESOURCE_EXHAUSTED status.
-   * @since 2.0.0
+   * @since 1.3.0
    */
   def withMaxInboundMessageSize(value: Int): GrpcServerSettings =
     copy(maxInboundMessageSize = value)

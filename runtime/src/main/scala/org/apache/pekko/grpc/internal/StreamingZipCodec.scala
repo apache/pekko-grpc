@@ -48,7 +48,7 @@ private[grpc] abstract class StreamingZipCodec extends Codec {
     bsos.takeByteString()
   }
 
-  @deprecated("Use uncompress(bytes, maxDecompressedSize), which bounds the decompressed size", "2.0.0")
+  @deprecated("Use uncompress(bytes, maxDecompressedSize), which bounds the decompressed size", "1.3.0")
   override def uncompress(compressed: ByteString): ByteString = uncompress(compressed, Int.MaxValue)
 
   /**
@@ -84,7 +84,7 @@ private[grpc] abstract class StreamingZipCodec extends Codec {
 
   @deprecated(
     "Use uncompress(compressedBitSet, bytes, maxDecompressedSize), which bounds the decompressed size",
-    "2.0.0")
+    "1.3.0")
   @nowarn("cat=deprecation")
   override def uncompress(compressedBitSet: Boolean, bytes: ByteString): ByteString =
     if (compressedBitSet) uncompress(bytes)
