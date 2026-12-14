@@ -34,8 +34,20 @@ object GrpcMarshalling {
   def negotiated[T](
       req: HttpRequest,
       f: (GrpcProtocolReader, GrpcProtocolWriter) => CompletionStage[T]): Optional[CompletionStage[T]] =
+    negotiated(req, GrpcServerSettings.defaults, f)
+
+  /**
+   * Negotiates the gRPC protocol for a server handler with the given settings.
+   *
+   * The settings carry the handler-scoped configuration (currently the maximum inbound
+   * message size), so that further configuration can be added without another entry point here.
+   */
+  def negotiated[T](
+      req: HttpRequest,
+      settings: GrpcServerSettings,
+      f: (GrpcProtocolReader, GrpcProtocolWriter) => CompletionStage[T]): Optional[CompletionStage[T]] =
     GrpcProtocol
-      .negotiate(req)
+      .negotiate(req, settings)
       .map {
         case (maybeReader, writer) =>
           maybeReader.map(reader => f(reader, writer)).fold[CompletionStage[T]](failure, identity)

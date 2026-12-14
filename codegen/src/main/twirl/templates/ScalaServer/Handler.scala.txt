@@ -20,7 +20,7 @@ import scala.concurrent.ExecutionContext
 
 import org.apache.pekko
 import pekko.grpc.scaladsl.{ GrpcExceptionHandler, GrpcMarshalling }
-import pekko.grpc.Trailers
+import pekko.grpc.{ GrpcServerSettings, Trailers }
 
 import pekko.actor.ActorSystem
 import pekko.actor.ClassicActorSystemProvider
@@ -108,6 +108,16 @@ object @{serviceName}Handler {
 }
 
     /**
+     * Creates a partial `HttpRequest` to `HttpResponse` handler that uses the server settings from the
+     * actor system's configuration.
+     *
+     * Kept so that code compiled against a handler generated before the `settings` parameter was added
+     * to `partial` still links.
+     */
+    def partial(implementation: @serviceName, prefix: String, eHandler: ActorSystem => PartialFunction[Throwable, Trailers])(implicit system: ClassicActorSystemProvider): PartialFunction[model.HttpRequest, scala.concurrent.Future[model.HttpResponse]] =
+      partial(implementation, prefix, eHandler, None)
+
+    /**
      * Creates a partial `HttpRequest` to `HttpResponse` handler that can be combined with handlers of other
      * services with `org.apache.pekko.grpc.scaladsl.ServiceHandler.concatOrNotFound` and then used in for example
      * `Http().bindAndHandleAsync`.
@@ -116,7 +126,9 @@ object @{serviceName}Handler {
      *
      * Registering a gRPC service under a custom prefix is not widely supported and strongly discouraged by the specification.
      */
-    def partial(implementation: @serviceName, prefix: String = @{service.name}.name, eHandler: ActorSystem => PartialFunction[Throwable, Trailers] = GrpcExceptionHandler.defaultMapper)(implicit system: ClassicActorSystemProvider): PartialFunction[model.HttpRequest, scala.concurrent.Future[model.HttpResponse]] = {
+    def partial(implementation: @serviceName, prefix: String = @{service.name}.name, eHandler: ActorSystem => PartialFunction[Throwable, Trailers] = GrpcExceptionHandler.defaultMapper, settings: Option[GrpcServerSettings] = None)(implicit system: ClassicActorSystemProvider): PartialFunction[model.HttpRequest, scala.concurrent.Future[model.HttpResponse]] = {
+      // resolved once, outside the returned partial function, so config is not re-read per request
+      val serverSettings = settings.getOrElse(GrpcServerSettings.create(system))
       implicit val mat: Materializer = SystemMaterializer(system).materializer
       implicit val ec: ExecutionContext = mat.executionContext
       val spi = TelemetryExtension(system).spi
@@ -124,7 +136,7 @@ object @{serviceName}Handler {
       import @{service.name}.Serializers.@{service.scalaCompatConstants.WildcardImport}
 
       def handle(request: model.HttpRequest, method: String): scala.concurrent.Future[model.HttpResponse] =
-        GrpcMarshalling.negotiated(request, (reader, writer) =>
+        GrpcMarshalling.negotiated(request, serverSettings, (reader, writer) =>
           (method match {
             @for(method <- service.methods) {
             case "@method.grpcName" =>
