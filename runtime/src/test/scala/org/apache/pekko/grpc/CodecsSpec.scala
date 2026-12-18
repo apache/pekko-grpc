@@ -15,8 +15,9 @@ package org.apache.pekko.grpc
 import org.apache.pekko
 import pekko.grpc.internal.{ Codecs, Deflate, GrpcProtocolNative, GrpcResponseHelpers, Gzip, Identity }
 import pekko.grpc.scaladsl.headers
-import pekko.http.scaladsl.model.HttpRequest
+import pekko.http.scaladsl.model.{ HttpEntity, HttpRequest }
 import pekko.http.scaladsl.model.headers.RawHeader
+import pekko.util.ByteString
 import io.grpc.Status
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -59,7 +60,7 @@ class CodecsSpec extends AnyWordSpec with Matchers with TryValues {
 
     // Regression test: akka-grpc #1897 — request.header[T] silently returns None for
     // ModeledCustomHeader types, which would break compression negotiation.
-    // Our implementation uses findIn on raw headers instead, which works correctly.
+    // Negotiation must recognize raw headers by name as well.
     "negotiate gzip from raw headers (not typed custom headers)" in {
       val request = HttpRequest(headers = Seq(RawHeader("grpc-accept-encoding", "gzip")))
       Codecs.negotiate(request) should be(Gzip)
@@ -109,6 +110,32 @@ class CodecsSpec extends AnyWordSpec with Matchers with TryValues {
       Codecs.negotiate(gzipFirst) should be(Gzip)
     }
 
+  }
+
+  "Protocol negotiation" should {
+    "choose the request and response codecs independently without changing the advertised order" in {
+      Codecs.acceptEncoding shouldBe "gzip,deflate,identity"
+      val request = HttpRequest(
+        entity = HttpEntity.Strict(GrpcProtocolNative.contentType, ByteString.empty),
+        headers = List(
+          RawHeader("grpc-encoding", "gzip"),
+          RawHeader("grpc-accept-encoding", "identity"),
+          RawHeader("grpc-accept-encoding", "gzip")))
+      val (reader, writer) = GrpcProtocol.negotiate(request).get
+      reader.success.value.messageEncoding shouldBe Gzip
+      writer.messageEncoding shouldBe Identity
+    }
+
+    "preserve ordering for a single value and a comma-separated field" in {
+      for ((accepted, expected) <- Seq("gzip" -> Gzip, "gzip, identity" -> Gzip, "identity, gzip" -> Identity)) {
+        val request = HttpRequest(
+          entity = HttpEntity.Strict(GrpcProtocolNative.contentType, ByteString.empty),
+          headers = List(RawHeader("grpc-accept-encoding", accepted)))
+        val (reader, writer) = GrpcProtocol.negotiate(request).get
+        reader.success.value.messageEncoding shouldBe Identity
+        writer.messageEncoding shouldBe expected
+      }
+    }
   }
 
   "Detecting message encoding from remote" should {

@@ -72,10 +72,23 @@ The server supports the `gzip` and `deflate` message encodings of the
 
 * Requests compressed with a supported encoding (`grpc-encoding`) are decompressed. Other encodings are rejected
   with an `UNIMPLEMENTED` status.
-* Responses are compressed with the first supported encoding in the order the client lists them in its
+* Responses use the first supported encoding in the order the client lists them in its
   `grpc-accept-encoding` headers, or not compressed when the client lists none. For example,
   `grpc-accept-encoding: deflate, gzip` gives `deflate` responses, and `identity, deflate, gzip` gives uncompressed
   responses.
+
+### Skipping gzip for small responses
+
+For native gRPC, set `pekko.grpc.server.response-gzip-min-size` to a non-negative
+number of bytes, or pass `settings.withResponseGzipMinSize(1024)` to a handler to
+use 1 KiB for that service. The default is zero: if gzip is negotiated, all
+messages use gzip. Choose a cutoff based on your payloads and network costs.
+
+The cutoff applies to each serialized message, before compression and excluding
+the five-byte frame header. Smaller messages are sent uncompressed; messages
+at or above the cutoff use gzip. Both can share a response with
+`grpc-encoding: gzip`. This setting does not change which encoding is selected,
+request decoding, other codecs or gRPC-Web.
 
 ## Maximum inbound message size
 
