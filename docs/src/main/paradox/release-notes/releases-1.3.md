@@ -49,3 +49,6 @@ raise `pekko.grpc.server.max-inbound-message-size` on the server and `pekko.grpc
 * grpc-java 1.86.0
 * protobuf-java 3.25.9
 * Scala 2.12.21, 2.13.18 and 3.3.7
+
+Pekko gRPC 1.3.x is tested with Pekko Core and Pekko HTTP 1.1. The latest Pekko Core and Pekko HTTP 1.x releases are recommended,
+but any 1.1 or later 1.x release of each is expected to work.
