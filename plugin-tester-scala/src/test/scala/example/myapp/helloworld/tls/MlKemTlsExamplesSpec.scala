@@ -31,13 +31,18 @@ import org.apache.pekko
 import pekko.actor.ActorSystem
 import pekko.grpc.GrpcClientSettings
 import pekko.http.scaladsl.{ ConnectionContext, Http, HttpsConnectionContext }
+import org.junit.runner.RunWith
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.ScalaFutures
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{ Millis, Span }
 import org.scalatest.wordspec.AnyWordSpecLike
+import org.scalatestplus.junit.JUnitRunner
 
+// The JUnit runner lets Gradle discover these suites, as for the other specs of this project.
+@RunWith(classOf[JUnitRunner])
 class MlKemTlsExamplesSpecNetty extends MlKemTlsExamplesSpec("netty")
+@RunWith(classOf[JUnitRunner])
 class MlKemTlsExamplesSpecPekkoHttp extends MlKemTlsExamplesSpec("pekko-http")
 
 /**
@@ -45,7 +50,8 @@ class MlKemTlsExamplesSpecPekkoHttp extends MlKemTlsExamplesSpec("pekko-http")
  *
  * Bouncy Castle does not report which group a connection negotiated, so the tests show that an ML-KEM key
  * exchange took place with a peer that accepts nothing else, and that the handshake fails where the two sides
- * have no group in common.
+ * have no group in common. Where a peer accepts both kinds of group, they only show that the handshake succeeds:
+ * they are capability and fallback coverage, not proof of which group a provider selects.
  */
 abstract class MlKemTlsExamplesSpec(backend: String)
     extends AnyWordSpecLike
@@ -127,6 +133,7 @@ abstract class MlKemTlsExamplesSpec(backend: String)
       sayHello(requiringServer)(requiringClient).futureValue shouldEqual "Hello, Alice"
     }
 
+    // capability coverage: each ML-KEM group works on its own
     for (group <- BouncyCastleTls.MlKemGroups)
       s"complete a call when server and client only allow $group" in {
         sayHello(server(List(group)))(client(List(group))).futureValue shouldEqual "Hello, Alice"
@@ -146,14 +153,14 @@ abstract class MlKemTlsExamplesSpec(backend: String)
       sayHello(preferringServer)(client(ClassicalGroups)).futureValue shouldEqual "Hello, Alice"
     }
 
-    "prefer ML-KEM and not require it when the client does not set the named groups" in {
+    "offer ML-KEM with classical fallback when the client does not set the named groups" in {
       // the context of Bouncy Castle as it is, not wrapped by clientSslContext
       sayHello(requiringServer)(_.withSslContext(clientSslContext)).futureValue shouldEqual "Hello, Alice"
       sayHello(classicalServer)(_.withSslContext(clientSslContext)).futureValue shouldEqual "Hello, Alice"
     }
 
     "refuse a TLS 1.2 server when requiring ML-KEM" in {
-      // the server accepts a client that only prefers ML-KEM
+      // the server accepts a client that offers ML-KEM with classical fallback
       sayHello(jdkTls12Server)(client(BouncyCastleTls.PreferMlKemGroups)).futureValue shouldEqual "Hello, Alice"
       sayHello(jdkTls12Server)(requiringClient).failed.futureValue
     }
@@ -171,7 +178,7 @@ abstract class MlKemTlsExamplesSpec(backend: String)
     "show how to use it" in {
       // #bouncy-castle-server
       val serverSslContext: SSLContext = BouncyCastleTls.sslContext(keyStore, keyPassword, null)
-      // prefers ML-KEM and still accepts clients that do not support it
+      // lists the ML-KEM groups first and still accepts clients that do not support them
       val serverContext: HttpsConnectionContext =
         BouncyCastleTls.httpsServer(serverSslContext, BouncyCastleTls.PreferMlKemGroups, tls13Only = false)
 
@@ -208,7 +215,7 @@ abstract class MlKemTlsExamplesSpec(backend: String)
     }
 
     "complete a call when the server does not accept ML-KEM" in {
-      // Conscrypt prefers ML-KEM and keeps its classical groups enabled
+      // Conscrypt offers ML-KEM and keeps its classical groups enabled as a fallback
       sayHello(classicalServer)(conscryptClient).futureValue shouldEqual "Hello, Alice"
     }
 
@@ -259,7 +266,7 @@ abstract class MlKemTlsExamplesSpec(backend: String)
 
         sayHello(server(List("X25519MLKEM768"), tls13Only = true))(
           _.withTrustManager(trustManager)).futureValue shouldEqual "Hello, Alice"
-        // it prefers ML-KEM and does not require it
+        // it offers ML-KEM with classical fallback and does not require it
         sayHello(classicalServer)(_.withTrustManager(trustManager)).futureValue shouldEqual "Hello, Alice"
       }
     }

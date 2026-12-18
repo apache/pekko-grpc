@@ -88,6 +88,13 @@
       <version>3.2.20</version>
       <scope>test</scope>
     </dependency>
+    <!-- for the @RunWith(classOf[JUnitRunner]) annotation of the specs, which Gradle needs -->
+    <dependency>
+      <groupId>org.scalatestplus</groupId>
+      <artifactId>junit-4-13_2.13</artifactId>
+      <version>3.2.20.0</version>
+      <scope>test</scope>
+    </dependency>
 
     <!-- for the ML-KEM key exchange examples, which run as tests -->
     <dependency>

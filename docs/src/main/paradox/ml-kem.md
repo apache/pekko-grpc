@@ -27,20 +27,30 @@ Whether you need to do anything depends on the TLS implementation that a server 
  * A client with the **`pekko-http` backend** uses the JSSE provider of your Java runtime as well.
  * A client with the **`netty` backend**, which is the default, uses the BoringSSL library that is bundled with
    `grpc-netty-shaded` on the platforms it is available for, and the JSSE provider of your Java runtime otherwise.
-   The BoringSSL bundled with gRPC $grpc.version$ offers `X25519MLKEM768` and prefers it, so such a client already
-   uses an ML-KEM key exchange with a server that accepts one. It does not require it: a server without ML-KEM is
-   still connected to, with a classical key exchange. This does not apply once you set an `SSLContext` or
-   `ssl-provider = "jdk"`, which make the `netty` backend use a JSSE provider.
+   The BoringSSL bundled with gRPC $grpc.version$ offers `X25519MLKEM768` first, together with classical groups.
+   The server chooses the group, so the connection uses an ML-KEM key exchange when the server selects it, and a
+   classical key exchange otherwise. The client does not require ML-KEM: a server without it is still connected to.
+   This does not apply once you set an `SSLContext` or `ssl-provider = "jdk"`, which make the `netty` backend use a
+   JSSE provider.
 
-For a JSSE provider, it depends on your Java runtime and not only on its major version. JDK 27 supports the hybrid
-groups and prefers `X25519MLKEM768` by default ([JEP 527](https://openjdk.org/jeps/527)), and some vendors ship the same
-support in update releases of earlier JDKs. If it does not support them, which includes the JDK 17 baseline of
-Apache Pekko gRPC, you can use another JSSE provider. Apache Pekko gRPC accepts the `SSLContext` of any provider, so
-this needs no additional module.
+Whether the JSSE provider of your Java runtime supports the hybrid groups depends on the vendor and the build, not
+only on the major version. JDK 27 supports them and prefers `X25519MLKEM768` by default
+([JEP 527](https://openjdk.org/jeps/527)), and some vendors have backported the support to update releases of earlier
+JDKs. Check the release notes of the build you run. Apache Pekko gRPC itself only requires Java 17 and does not
+depend on this support.
+
+If your runtime does not support the hybrid groups, you can use another, compatible JSSE provider. Apache Pekko gRPC
+takes an `SSLContext`, so this needs no additional module. Being able to pass a provider's `SSLContext` does not make
+every provider work, though. The provider has to:
+
+ * support the hybrid groups over TLS 1.3, and
+ * negotiate `h2` with ALPN, which gRPC over TLS needs for HTTP/2
+   ([RFC 9113, section 3.2](https://www.rfc-editor.org/rfc/rfc9113.html#section-3.2)).
 
 The examples below for [Bouncy Castle](#bouncy-castle) and [Conscrypt](#conscrypt) are complete and can be copied
 into your project. They are run as tests in the Apache Pekko gRPC build, with the versions of the libraries named
-below, for the server and for clients of both backends.
+below, for the server and for clients of both backends. Other providers, or other versions of these, may also work,
+but they are not tested.
 
 Only the key exchange changes with these examples. Certificates and their signatures are the ones in your key store.
 
@@ -94,12 +104,15 @@ Java
 
 The list of named groups and the TLS version give you two policies:
 
- * **Prefer ML-KEM.** ML-KEM is used whenever the peer supports it. A peer without ML-KEM, or one that only supports
-   TLS 1.2, can still connect and then uses a classical key exchange. For the server this is
+ * **Prefer ML-KEM, with classical fallback.** The ML-KEM groups are listed first and the classical groups stay
+   enabled. A peer without ML-KEM, or one that only supports TLS 1.2, can still connect and then uses a classical key
+   exchange. This expresses a preference, not a guarantee: the server chooses the group, and a peer that supports both
+   kinds can select a classical one (see the order of the list below). For the server this is
    @scala[`PreferMlKemGroups`]@java[`PREFER_ML_KEM_GROUPS`] with `tls13Only` off. For the client, pass the same list
    to `clientSslContext`, or use the `SSLContext` of Bouncy Castle as it is: its default groups include the ML-KEM
    ones.
  * **Require ML-KEM.** The handshake with any peer that does not support TLS 1.3 with one of the ML-KEM groups fails.
+   Only this policy guarantees an ML-KEM key exchange.
    For the server this is @scala[`MlKemGroups`]@java[`ML_KEM_GROUPS`] with `tls13Only` on. For the client, pass the
    same list to `clientSslContext` and set @ref[`withMinimumTlsVersion("TLSv1.3")`](client/configuration.md#minimum-tls-version),
    as the client example above does.
@@ -138,8 +151,8 @@ a TLS 1.2 connection never uses them. Restrict the TLS version as well when you 
 ## Conscrypt
 
 [Conscrypt](https://github.com/google/conscrypt) is a JSSE provider backed by the native BoringSSL library, and an
-alternative when performance matters. Recent versions offer `X25519MLKEM768` and prefer it by default, on the server
-and on the client. The examples are tested with version $conscrypt.version$:
+alternative when performance matters. Recent versions offer `X25519MLKEM768` by default, listed before the classical
+groups, which stay enabled. The examples are tested with version $conscrypt.version$:
 
 @@dependency [sbt,Gradle,Maven] {
   group="org.conscrypt"
@@ -176,7 +189,8 @@ Java
  * Create the trust managers with the `TrustManagerFactory` of Conscrypt, as the example does. With the trust
    managers of the JDK's own provider, TLS 1.3 handshakes fail.
  * Like Bouncy Castle, Conscrypt only matches a host name against the subject alternative names of a certificate.
- * This example prefers ML-KEM and does not require it: a peer that only offers classical groups still connects.
+ * This example offers ML-KEM with classical fallback and does not require it: a peer that only offers classical
+   groups still connects.
    To change the named groups of an `SSLEngine`, Conscrypt relies on `SSLParameters.setNamedGroups`, which needs
    JDK 20 or later. On older JDKs you get the default groups of Conscrypt and cannot refuse peers without ML-KEM.
  * `conscrypt-openjdk-uber` contains native code for several platforms. See the Conscrypt documentation for the

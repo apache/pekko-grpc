@@ -77,7 +77,7 @@ public class MlKemTlsExamplesDocTest {
   public void useBouncyCastle() throws Exception {
     // #bouncy-castle-server
     SSLContext serverSslContext = BouncyCastleTls.sslContext(keyStore, keyPassword, null);
-    // prefers ML-KEM and still accepts clients that do not support it
+    // lists the ML-KEM groups first and still accepts clients that do not support them
     HttpsConnectionContext serverContext =
         BouncyCastleTls.httpsServer(serverSslContext, BouncyCastleTls.PREFER_ML_KEM_GROUPS, false);
 
@@ -182,7 +182,7 @@ public class MlKemTlsExamplesDocTest {
   }
 
   @Test
-  public void clientsThatDoNotSetTheNamedGroupsOnlyPreferMlKem() throws Exception {
+  public void clientsThatDoNotSetTheNamedGroupsFallBackToClassicalGroups() throws Exception {
     for (String backend : BACKENDS) {
       HttpsConnectionContext classicalServer = bouncyCastleServer(CLASSICAL_GROUPS, false);
       assertEquals(

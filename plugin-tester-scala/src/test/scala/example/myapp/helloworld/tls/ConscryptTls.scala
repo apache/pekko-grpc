@@ -24,7 +24,7 @@ import javax.net.ssl.{ KeyManager, KeyManagerFactory, SSLContext, TrustManagerFa
 import org.conscrypt.Conscrypt
 
 /**
- * TLS with the Conscrypt provider. It offers and prefers X25519MLKEM768 by default.
+ * TLS with the Conscrypt provider. By default it offers X25519MLKEM768 first, with classical groups as fallback.
  */
 object ConscryptTls {
   private val conscrypt: Provider = Conscrypt.newProvider()

@@ -27,7 +27,10 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import org.conscrypt.Conscrypt;
 
-/** TLS with the Conscrypt provider. It offers and prefers X25519MLKEM768 by default. */
+/**
+ * TLS with the Conscrypt provider. By default it offers X25519MLKEM768 first, with classical groups
+ * as fallback.
+ */
 public final class ConscryptTls {
   private static final Provider CONSCRYPT = Conscrypt.newProvider();
 
