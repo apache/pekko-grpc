@@ -15,9 +15,13 @@ on:
 
 jobs:
   sbt:
-    name: sbt test with latest pekko/pekko-main snapshots
+    name: sbt test 1.3.x with pekko ${{ matrix.PEKKO_VERSION }} snapshots
     runs-on: ubuntu-latest
     if: github.repository == 'apache/pekko-grpc'
+    strategy:
+      fail-fast: false
+      matrix:
+        PEKKO_VERSION: [1.1.x, 1.x]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,4 +42,4 @@ jobs:
       - name: Test
         run: |-
           cp .jvmopts-ci .jvmopts
-          sbt -Dpekko.build.pekko.version=1.x -Dpekko.build.pekko.http.version=1.x test
+          sbt -Dpekko.build.pekko.version=${{ matrix.PEKKO_VERSION }} -Dpekko.build.pekko.http.version=${{ matrix.PEKKO_VERSION }} test
