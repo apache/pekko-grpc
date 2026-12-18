@@ -30,12 +30,18 @@ raise `pekko.grpc.server.max-inbound-message-size` on the server and `pekko.grpc
 (or `GrpcClientSettings.withMaxInboundMessageSize`) on the client. See the @ref:[server](../server/details.md) and
 @ref:[client](../client/configuration.md) documentation.
 
+The default gRPC-Web CORS settings no longer allow credentials while any origin is allowed. If your gRPC-Web clients
+send cookies or HTTP authentication, restrict the allowed origins, or set
+`pekko.grpc.server.grpc-web.allow-credentials-from-any-origin = true` to restore the behaviour of 1.2.x and earlier.
+See @ref:[gRPC-Web](../server/grpc-web.md#cors-and-credentials).
+
 @@@
 
 ### Security Hardening
 
 * Limit the size of inbound messages, including the size of gzip-compressed messages after decompression, to protect clients and servers from memory exhaustion ([PR1012](https://github.com/apache/pekko-grpc/pull/1012), backport of [PR818](https://github.com/apache/pekko-grpc/pull/818) and [PR877](https://github.com/apache/pekko-grpc/pull/877))
     * The `Codec.uncompress` overloads that do not bound the decompressed size are deprecated
+* Stop the default gRPC-Web CORS settings from allowing credentials from any origin, and add `pekko.grpc.server.grpc-web.allow-credentials-from-any-origin` to restore the old behaviour ([PR1019](https://github.com/apache/pekko-grpc/pull/1019), backport of [PR871](https://github.com/apache/pekko-grpc/pull/871))
 
 ### Changes
 
@@ -43,6 +49,7 @@ raise `pekko.grpc.server.max-inbound-message-size` on the server and `pekko.grpc
 * Add tests that the pekko-http client backend verifies the server hostname against its TLS certificate ([PR859](https://github.com/apache/pekko-grpc/pull/859))
 * Publish the sbt plugin in the legacy Maven style as well, so that it works with sbt versions older than 1.9.0 again ([PR543](https://github.com/apache/pekko-grpc/pull/543))
 * Ship a complete LICENSE and NOTICE in the assembly jars ([PR866](https://github.com/apache/pekko-grpc/pull/866))
+* Publish the scaladoc root as `apiURL`, so that downstream scaladoc links to Pekko gRPC classes resolve ([PR896](https://github.com/apache/pekko-grpc/pull/896), backport of [PR891](https://github.com/apache/pekko-grpc/pull/891))
 
 ### Dependency Changes
 
