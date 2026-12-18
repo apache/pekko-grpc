@@ -66,6 +66,9 @@ case class Method(
     else if (ReservedMethodNames.contains(name)) s"$name$ReservedMethodNameSuffix"
     else name
 
+  private[scaladsl] def usesReservedMethodNameSuffix: Boolean =
+    nameSafe == s"$name$ReservedMethodNameSuffix"
+
 }
 
 object Method {

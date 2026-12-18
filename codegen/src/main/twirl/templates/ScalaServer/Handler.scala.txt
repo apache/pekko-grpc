@@ -55,7 +55,7 @@ import pekko.grpc.PekkoGrpcGenerated
                 @{if(powerApis) { "val metadata = MetadataBuilder.fromHeaders(request.headers)" } else { "" }}
                 GrpcExceptionHandler.recover(
                   @{method.unmarshal}(request.entity)(@{service.scalaCompatConstants.ImplicitUsing}@method.deserializer.name, mat, reader).fast
-                    .@{if(method.outputStreaming) { "map" } else { "flatMap" }}(implementation.@{method.nameSafe}(_@{if(powerApis) { ", metadata" } else { "" }})).fast
+                    .@{if(method.outputStreaming) { "map" } else { "flatMap" }}(implementation.@{service.requestMethodName(method)}(_@{if(powerApis) { ", metadata" } else { "" }})).fast
                     .map(e => @{method.marshal}(e, eHandler)(@{service.scalaCompatConstants.ImplicitUsing}@method.serializer.name, writer, system)),
                   eHandler)(@{service.scalaCompatConstants.ImplicitUsing}system, writer, ec)
             }
