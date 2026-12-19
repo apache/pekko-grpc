@@ -108,7 +108,7 @@ object Dependencies {
   }
 
   object Runtime {
-    val logback = "ch.qos.logback" % "logback-classic" % "1.6.8" % "runtime"
+    val logback = "ch.qos.logback" % "logback-classic" % "1.6.10" % "runtime"
   }
 
   object Protobuf {
