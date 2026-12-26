@@ -30,6 +30,7 @@ import io.grpc.{ CallOptions, MethodDescriptor, Status, StatusRuntimeException }
 import org.apache.pekko
 import pekko.actor.ClassicActorSystemProvider
 import pekko.annotation.InternalApi
+import pekko.discovery.Lookup
 import pekko.event.LoggingAdapter
 import pekko.grpc.GrpcProtocol.GrpcProtocolReader
 import pekko.grpc.scaladsl.headers
@@ -77,7 +78,9 @@ object PekkoHttpClientUtils {
     val clientConnectionSettings =
       ClientConnectionSettings(sys).withTransport(ClientTransport.withCustomResolver((host, _) => {
         checkAuthority(host, settings)
-        settings.serviceDiscovery.lookup(settings.serviceName, settings.resolveTimeout).map { resolved =>
+        // the same lookup as the netty backend makes, see PekkoDiscoveryNameResolver
+        val query = Lookup(settings.serviceName, settings.servicePortName, settings.serviceProtocol)
+        settings.serviceDiscovery.lookup(query, settings.resolveTimeout).map { resolved =>
           if (resolved.addresses.isEmpty)
             throw new IllegalStateException(
               s"Service discovery for '${settings.serviceName}' returned no addresses")
