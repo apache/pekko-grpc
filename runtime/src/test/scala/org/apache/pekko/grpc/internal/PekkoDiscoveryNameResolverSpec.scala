@@ -14,6 +14,7 @@
 package org.apache.pekko.grpc.internal
 
 import java.net.InetSocketAddress
+import java.util.concurrent.{ LinkedBlockingQueue, TimeUnit }
 
 import org.apache.pekko
 import pekko.actor.ActorSystem
@@ -35,6 +36,16 @@ import scala.concurrent.duration._
 class StaticDiscovery(targets: ResolvedTarget*) extends ServiceDiscovery {
   def lookup(lookup: Lookup, resolveTimeout: FiniteDuration): Future[Resolved] =
     Future.successful(Resolved(lookup.serviceName, targets.toList))
+}
+
+/** Records, for every lookup it is asked for, whether that lookup asked to bypass the cache. */
+class RecordingDiscovery(target: ResolvedTarget) extends ServiceDiscovery {
+  val discardCacheFlags = new LinkedBlockingQueue[java.lang.Boolean]()
+
+  def lookup(lookup: Lookup, resolveTimeout: FiniteDuration): Future[Resolved] = {
+    discardCacheFlags.add(lookup.discardCache)
+    Future.successful(Resolved(lookup.serviceName, List(target)))
+  }
 }
 
 class PekkoDiscoveryNameResolverSpec
@@ -97,6 +108,17 @@ class PekkoDiscoveryNameResolverSpec
 
       val exception = probe.future.failed.futureValue.asInstanceOf[GrpcServiceException]
       exception.status.getCode shouldBe Status.UNKNOWN.getCode
+    }
+
+    "bypass the discovery cache when asked to refresh, but not on start" in {
+      val discovery = new RecordingDiscovery(ResolvedTarget("localhost", Some(4040), None))
+      val resolver = new PekkoDiscoveryNameResolver(discovery, 80, "service", None, None, 1.second)
+
+      resolver.start(new NameResolverListenerProbe())
+      discovery.discardCacheFlags.poll(2, TimeUnit.SECONDS) shouldBe false
+
+      resolver.refresh()
+      discovery.discardCacheFlags.poll(2, TimeUnit.SECONDS) shouldBe true
     }
 
     "support serving a static host/port" in {

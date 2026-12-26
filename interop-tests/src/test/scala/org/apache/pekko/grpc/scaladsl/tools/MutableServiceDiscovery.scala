@@ -30,7 +30,8 @@ import scala.concurrent.duration.FiniteDuration
  * An In-Memory ServiceDiscovery that only can lookup "greeter"
  */
 final class MutableServiceDiscovery(targets: List[InetSocketAddress]) extends ServiceDiscovery {
-  var services: Future[Resolved] = null
+  // read by the lookups of a client while a test replaces it
+  @volatile var services: Future[Resolved] = null
 
   /** Every lookup that was made, in order. */
   val lookups = new ConcurrentLinkedQueue[Lookup]()

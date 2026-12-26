@@ -162,6 +162,13 @@ class NonBalancingIntegrationSpec(backend: String)
       service1.greetings.get + service2.greetings.get should be(2 * requestsPerServer)
       service1.greetings.get should be(requestsPerServer)
       service2.greetings.get should be(requestsPerServer)
+
+      // the first lookup may be answered from a discovery cache, the ones made after the
+      // connection was lost ask for a fresh resolution
+      val lookups = discovery.lookups.asScala.toList
+      lookups.head.discardCache should be(false)
+      lookups.tail should not be empty
+      all(lookups.tail.map(_.discardCache)) should be(true)
     }
 
     "select the reachable endpoint among unreachable ones" in {
