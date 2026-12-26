@@ -14,6 +14,7 @@
 package org.apache.pekko.grpc.scaladsl.tools
 
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentLinkedQueue
 
 import org.apache.pekko
 import pekko.discovery.Lookup
@@ -31,6 +32,9 @@ import scala.concurrent.duration.FiniteDuration
 final class MutableServiceDiscovery(targets: List[InetSocketAddress]) extends ServiceDiscovery {
   var services: Future[Resolved] = null
 
+  /** Every lookup that was made, in order. */
+  val lookups = new ConcurrentLinkedQueue[Lookup]()
+
   setServices(targets)
 
   def setServices(targets: List[InetSocketAddress]): Unit =
@@ -41,6 +45,7 @@ final class MutableServiceDiscovery(targets: List[InetSocketAddress]) extends Se
 
   override def lookup(query: Lookup, resolveTimeout: FiniteDuration): Future[Resolved] = {
     require(query.serviceName == "greeter")
+    lookups.add(query)
     services
   }
 }
