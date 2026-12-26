@@ -64,7 +64,8 @@ object NettyClientUtils {
             settings.serviceName,
             settings.servicePortName,
             settings.serviceProtocol,
-            settings.resolveTimeout))
+            settings.resolveTimeout,
+            settings.discoveryRefreshInterval))
 
     if (!settings.useTls)
       builder = builder.usePlaintext()
