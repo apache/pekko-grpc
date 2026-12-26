@@ -14,6 +14,8 @@
 package org.apache.pekko.grpc.internal
 
 import java.net.{ InetAddress, InetSocketAddress, UnknownHostException }
+import java.util.concurrent.{ ScheduledExecutorService, ScheduledFuture, TimeUnit }
+import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.duration.FiniteDuration
 import scala.concurrent.{ ExecutionContext, Promise }
@@ -33,15 +35,40 @@ class PekkoDiscoveryNameResolver(
     serviceName: String,
     portName: Option[String],
     protocol: Option[String],
-    resolveTimeout: FiniteDuration)(implicit val ec: ExecutionContext)
+    resolveTimeout: FiniteDuration,
+    periodicRefresh: Option[(FiniteDuration, ScheduledExecutorService)])(implicit val ec: ExecutionContext)
     extends NameResolver {
+
+  def this(
+      discovery: ServiceDiscovery,
+      defaultPort: Int,
+      serviceName: String,
+      portName: Option[String],
+      protocol: Option[String],
+      resolveTimeout: FiniteDuration)(implicit ec: ExecutionContext) =
+    this(discovery, defaultPort, serviceName, portName, protocol, resolveTimeout, None)
+
   override def getServiceAuthority: String = serviceName
 
   val listener: Promise[Listener] = Promise()
 
+  private val refreshTask = new AtomicReference[Option[ScheduledFuture[?]]](None)
+  @volatile private var stopped = false
+
   override def start(l: Listener): Unit = {
     listener.trySuccess(l)
     lookup(l)
+    periodicRefresh.foreach {
+      case (interval, scheduler) =>
+        val task = scheduler.scheduleWithFixedDelay(
+          () => if (!stopped) lookup(l, discardCache = true),
+          interval.toNanos,
+          interval.toNanos,
+          TimeUnit.NANOSECONDS)
+        refreshTask.getAndSet(Some(task)).foreach(_.cancel(false))
+        // shutdown may have run between the scheduling and the set above
+        if (stopped) refreshTask.getAndSet(None).foreach(_.cancel(false))
+    }
   }
 
   override def refresh(): Unit =
@@ -50,8 +77,17 @@ class PekkoDiscoveryNameResolver(
       case Failure(_) => // We never fail this promise
     }
 
-  def lookup(listener: Listener): Unit = {
-    discovery.lookup(Lookup(serviceName, portName, protocol), resolveTimeout).onComplete {
+  def lookup(listener: Listener): Unit = lookup(listener, discardCache = false)
+
+  /**
+   * @param discardCache asks the discovery method to resolve again rather than answer from a cache.
+   *                     Used by the periodic refresh, which would otherwise keep seeing the cached
+   *                     result of a discovery method (such as DNS) that caches for a long time.
+   */
+  private def lookup(listener: Listener, discardCache: Boolean): Unit = {
+    val query = Lookup(serviceName, portName, protocol)
+    discovery.lookup(if (discardCache) query.withDiscardCache else query, resolveTimeout).onComplete {
+      case _ if stopped    => // the channel no longer wants updates from this resolver
       case Success(result) =>
         try {
           listener.onAddresses(addresses(result.addresses), Attributes.EMPTY)
@@ -92,7 +128,10 @@ class PekkoDiscoveryNameResolver(
     }
   }
 
-  override def shutdown(): Unit = ()
+  override def shutdown(): Unit = {
+    stopped = true
+    refreshTask.getAndSet(None).foreach(_.cancel(false))
+  }
 }
 
 object PekkoDiscoveryNameResolver {

@@ -60,6 +60,13 @@ Client-side load balancing is desirable when you are using the default
 `load-balancing-policy` client configuration option to `round_robin` to enable
 the round_robin client-side load balancing strategy provided by grpc-java.
 
+With client-side load balancing, the endpoints are discovered when the client starts and again when
+a connection fails. Endpoints that are added later are not noticed while the known ones keep working.
+To pick those up, set `service-discovery.refresh-interval` to a duration (or use
+`GrpcClientSettings.withDiscoveryRefreshInterval`), which makes the client look the service up again at
+that interval. These periodic lookups ask the discovery method to bypass its cache, which DNS discovery
+honours. The setting is off by default and is only effective for the netty backend.
+
 Note that load balancing is marked as [experimental](https://github.com/grpc/grpc-java/issues/1771) in grpc-java.
 
 Client-side load balancing for other discovery mechanisms is

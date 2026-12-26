@@ -184,7 +184,19 @@ object GrpcClientSettings {
       verifyHostname = clientConfiguration.getBoolean("verify-hostname"),
       minimumTlsVersion =
         getOptionalString(clientConfiguration, "minimum-tls-version").map(SSLContextUtils.requireKnownTlsVersion),
-      compression = getCompression(clientConfiguration))
+      compression = getCompression(clientConfiguration),
+      discoveryRefreshInterval = getDiscoveryRefreshInterval(clientConfiguration))
+
+  // like max-inbound-message-size, a missing key must not fail for a hand-assembled Config
+  private def getDiscoveryRefreshInterval(config: Config): Option[FiniteDuration] = {
+    val path = "service-discovery.refresh-interval"
+    if (!config.hasPath(path)) None
+    else
+      Helpers.toRootLowerCase(config.getString(path)) match {
+        case "off" | "false" | "" => None
+        case _                    => Some(config.getDuration(path).toScala)
+      }
+  }
 
   // like max-inbound-message-size, a missing key must not fail for a hand-assembled Config
   private def getCompression(config: Config): Option[String] =
@@ -252,7 +264,8 @@ final class GrpcClientSettings private (
     val maxInboundMessageSize: Int,
     val verifyHostname: Boolean,
     val minimumTlsVersion: Option[String],
-    val compression: Option[String]) {
+    val compression: Option[String],
+    val discoveryRefreshInterval: Option[FiniteDuration]) {
   require(
     sslContext.isEmpty || trustManager.isEmpty,
     "Configuring the sslContext or the trustManager is mutually exclusive")
@@ -267,6 +280,10 @@ final class GrpcClientSettings private (
     compression.forall(Codecs.byName(_).isDefined),
     s"compression should be one of ${Codecs.supportedCodecs.map(_.name).mkString("'", "', '", "'")}, " +
     s"but was [${compression.getOrElse("")}]")
+
+  require(
+    discoveryRefreshInterval.forall(_ > Duration.Zero),
+    s"discoveryRefreshInterval must be positive, was [${discoveryRefreshInterval.getOrElse("")}]")
 
   /**
    * If using ServiceDiscovery and no port is returned use this one.
@@ -291,6 +308,28 @@ final class GrpcClientSettings private (
    * Java API: How long to wait for service discovery to resolve the service.
    */
   def withResolveTimeout(value: java.time.Duration): GrpcClientSettings = copy(resolveTimeout = value.toScala)
+
+  /**
+   * Look the service up again at this interval, so that endpoints that were added or removed are noticed
+   * while the already known ones keep working. Without it, discovery only happens when the client
+   * starts and when a connection fails. The periodic lookups ask the discovery method to bypass its cache
+   * (`Lookup.withDiscardCache`), which DNS discovery honours.
+   * Only effective for the netty backend. Off by default.
+   * @since 2.1.0
+   */
+  def withDiscoveryRefreshInterval(value: FiniteDuration): GrpcClientSettings =
+    copy(discoveryRefreshInterval = Some(value))
+
+  /**
+   * Java API: Look the service up again at this interval, so that endpoints that were added or removed are
+   * noticed while the already known ones keep working. Without it, discovery only happens when the client
+   * starts and when a connection fails. The periodic lookups ask the discovery method to bypass its cache
+   * (`Lookup.withDiscardCache`), which DNS discovery honours.
+   * Only effective for the netty backend. Off by default.
+   * @since 2.1.0
+   */
+  def withDiscoveryRefreshInterval(value: java.time.Duration): GrpcClientSettings =
+    copy(discoveryRefreshInterval = Some(value.toScala))
 
   /**
    * When using service discovery, port name is the optional parameter to filter the requests. Looking up a service
@@ -407,7 +446,8 @@ final class GrpcClientSettings private (
       maxInboundMessageSize: Int = maxInboundMessageSize,
       verifyHostname: Boolean = verifyHostname,
       minimumTlsVersion: Option[String] = minimumTlsVersion,
-      compression: Option[String] = compression)
+      compression: Option[String] = compression,
+      discoveryRefreshInterval: Option[FiniteDuration] = discoveryRefreshInterval)
       : GrpcClientSettings =
     new GrpcClientSettings(
       callCredentials = callCredentials,
@@ -431,5 +471,6 @@ final class GrpcClientSettings private (
       maxInboundMessageSize = maxInboundMessageSize,
       verifyHostname = verifyHostname,
       minimumTlsVersion = minimumTlsVersion,
-      compression = compression)
+      compression = compression,
+      discoveryRefreshInterval = discoveryRefreshInterval)
 }
