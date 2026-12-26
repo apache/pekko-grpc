@@ -17,6 +17,7 @@ import java.net.InetSocketAddress
 import java.security.SecureRandom
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.{ KeyManager, SSLContext, SSLEngine, TrustManager }
 
 import scala.concurrent.duration.{ DurationLong, FiniteDuration }
@@ -30,6 +31,7 @@ import io.grpc.{ CallOptions, MethodDescriptor, Status, StatusRuntimeException }
 import org.apache.pekko
 import pekko.actor.ClassicActorSystemProvider
 import pekko.annotation.InternalApi
+import pekko.discovery.Lookup
 import pekko.event.LoggingAdapter
 import pekko.grpc.GrpcProtocol.GrpcProtocolReader
 import pekko.grpc.scaladsl.headers
@@ -74,10 +76,17 @@ object PekkoHttpClientUtils {
     // https://github.com/akka/akka-grpc/issues/1197
 
     @volatile var roundRobin: Int = 0
+    val lookedUpBefore = new AtomicBoolean(false)
     val clientConnectionSettings =
       ClientConnectionSettings(sys).withTransport(ClientTransport.withCustomResolver((host, _) => {
         checkAuthority(host, settings)
-        settings.serviceDiscovery.lookup(settings.serviceName, settings.resolveTimeout).map { resolved =>
+        // the same lookup as the netty backend makes, see PekkoDiscoveryNameResolver
+        val lookup = Lookup(settings.serviceName, settings.servicePortName, settings.serviceProtocol)
+        // Every lookup after the first is for a connection that replaces one that failed or was closed.
+        // The discovery method is then asked to resolve again rather than answer from its cache, as a
+        // cached answer may be what led to the lost connection.
+        val query = if (lookedUpBefore.getAndSet(true)) lookup.withDiscardCache else lookup
+        settings.serviceDiscovery.lookup(query, settings.resolveTimeout).map { resolved =>
           if (resolved.addresses.isEmpty)
             throw new IllegalStateException(
               s"Service discovery for '${settings.serviceName}' returned no addresses")

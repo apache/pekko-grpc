@@ -32,6 +32,7 @@ import org.scalatest.wordspec.AnyWordSpec
 
 import scala.concurrent.{ Await, ExecutionContext, Future }
 import scala.concurrent.duration._
+import scala.jdk.CollectionConverters._
 
 class NonBalancingIntegrationSpecNetty extends NonBalancingIntegrationSpec("netty")
 class NonBalancingIntegrationSpecPekkoHttp extends NonBalancingIntegrationSpec("pekko-http")
@@ -72,6 +73,26 @@ class NonBalancingIntegrationSpec(backend: String)
       service1.greetings.get + service2.greetings.get should be(numberOfRequests)
       service1.greetings.get should (be(0).or(be(numberOfRequests)))
       service2.greetings.get should (be(0).or(be(numberOfRequests)))
+    }
+
+    "pass the service port name and protocol to the discovery lookup" in {
+      val service = new CountingGreeterServiceImpl()
+      val server = Http().newServerAt("127.0.0.1", 0).bind(GreeterServiceHandler(service)).futureValue
+
+      val discovery = MutableServiceDiscovery(List(server))
+      val client = GreeterServiceClient(
+        GrpcClientSettings
+          .usingServiceDiscovery("greeter", discovery)
+          .withServicePortName("grpc")
+          .withServiceProtocol("tcp")
+          .withTls(false))
+
+      client.sayHello(HelloRequest("Hello")).futureValue
+
+      val lookups = discovery.lookups.asScala.toList
+      lookups should not be empty
+      all(lookups.map(_.portName)) should be(Some("grpc"))
+      all(lookups.map(_.protocol)) should be(Some("tcp"))
     }
 
     "send requests to a single endpoint that is restarted in the middle" in {
@@ -141,6 +162,13 @@ class NonBalancingIntegrationSpec(backend: String)
       service1.greetings.get + service2.greetings.get should be(2 * requestsPerServer)
       service1.greetings.get should be(requestsPerServer)
       service2.greetings.get should be(requestsPerServer)
+
+      // the first lookup may be answered from a discovery cache, the ones made after the
+      // connection was lost ask for a fresh resolution
+      val lookups = discovery.lookups.asScala.toList
+      lookups.head.discardCache should be(false)
+      lookups.tail should not be empty
+      all(lookups.tail.map(_.discardCache)) should be(true)
     }
 
     "select the reachable endpoint among unreachable ones" in {
