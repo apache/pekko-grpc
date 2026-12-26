@@ -28,8 +28,19 @@ class PekkoDiscoveryNameResolverProvider(
     serviceName: String,
     portName: Option[String],
     protocol: Option[String],
-    resolveTimeout: FiniteDuration)(implicit ec: ExecutionContext)
+    resolveTimeout: FiniteDuration,
+    refreshInterval: Option[FiniteDuration])(implicit ec: ExecutionContext)
     extends NameResolverProvider {
+
+  def this(
+      discovery: ServiceDiscovery,
+      defaultPort: Int,
+      serviceName: String,
+      portName: Option[String],
+      protocol: Option[String],
+      resolveTimeout: FiniteDuration)(implicit ec: ExecutionContext) =
+    this(discovery, defaultPort, serviceName, portName, protocol, resolveTimeout, None)
+
   override def isAvailable: Boolean = true
 
   override def priority(): Int = 5
@@ -37,6 +48,14 @@ class PekkoDiscoveryNameResolverProvider(
   override def getDefaultScheme: String = "http"
 
   override def newNameResolver(targetUri: URI, args: NameResolver.Args): PekkoDiscoveryNameResolver =
-    new PekkoDiscoveryNameResolver(discovery, defaultPort, serviceName, portName, protocol, resolveTimeout)
+    new PekkoDiscoveryNameResolver(
+      discovery,
+      defaultPort,
+      serviceName,
+      portName,
+      protocol,
+      resolveTimeout,
+      // the channel's own scheduler, so that no thread has to be owned and shut down here
+      refreshInterval.map(interval => (interval, args.getScheduledExecutorService)))
 
 }

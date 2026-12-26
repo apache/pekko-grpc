@@ -27,7 +27,7 @@ import example.myapp.helloworld.grpc.helloworld._
 import io.grpc.Status.Code
 import io.grpc.StatusRuntimeException
 import org.scalatest.BeforeAndAfterAll
-import org.scalatest.concurrent.ScalaFutures
+import org.scalatest.concurrent.{ Eventually, ScalaFutures }
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.Span
 import org.scalatest.wordspec.AnyWordSpec
@@ -48,7 +48,8 @@ class LoadBalancingIntegrationSpec(config: Config = ConfigFactory.load())
     extends AnyWordSpec
     with Matchers
     with BeforeAndAfterAll
-    with ScalaFutures {
+    with ScalaFutures
+    with Eventually {
   implicit val system: ActorSystem = ActorSystem("LoadBalancingIntegrationSpec", config)
   implicit val mat: Materializer = SystemMaterializer(system).materializer
   implicit val ec: ExecutionContext = system.dispatcher
@@ -123,6 +124,34 @@ class LoadBalancingIntegrationSpec(config: Config = ConfigFactory.load())
       service1.greetings.get + service2.greetings.get should be(2 * requestsPerServer)
       service1.greetings.get should be(requestsPerServer)
       service2.greetings.get should be(requestsPerServer)
+    }
+
+    "discover an added endpoint through the periodic refresh" in {
+      val service1 = new CountingGreeterServiceImpl()
+      val service2 = new CountingGreeterServiceImpl()
+
+      val server1 = Http().newServerAt("127.0.0.1", 0).bind(GreeterServiceHandler(service1)).futureValue
+      val server2 = Http().newServerAt("127.0.0.1", 0).bind(GreeterServiceHandler(service2)).futureValue
+
+      val discovery = MutableServiceDiscovery(List(server1))
+      val client = GreeterServiceClient(
+        GrpcClientSettings
+          .usingServiceDiscovery("greeter", discovery)
+          .withTls(false)
+          .withLoadBalancingPolicy("round_robin")
+          .withDiscoveryRefreshInterval(100.millis))
+
+      client.sayHello(HelloRequest("Hello 1")).futureValue
+      service1.greetings.get should be(1)
+
+      // server1 stays up, so nothing but the periodic refresh makes the client look again
+      discovery.setServices(List(server1.localAddress, server2.localAddress))
+
+      eventually {
+        client.sayHello(HelloRequest("Hello again")).futureValue
+        service2.greetings.get should be > 0
+      }
+      client.close().futureValue
     }
 
     "select the reachable endpoint among unreachable ones" in {
