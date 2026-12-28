@@ -18,8 +18,9 @@ import java.util.concurrent.{ ScheduledExecutorService, ScheduledFuture, TimeUni
 import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.duration.FiniteDuration
-import scala.concurrent.{ ExecutionContext, Promise }
+import scala.concurrent.{ ExecutionContext, Future, Promise }
 import scala.util.{ Failure, Success }
+import scala.util.control.NonFatal
 
 import io.grpc.NameResolver.Listener
 import io.grpc.{ Attributes, EquivalentAddressGroup, NameResolver, Status }
@@ -61,7 +62,10 @@ class PekkoDiscoveryNameResolver(
     periodicRefresh.foreach {
       case (interval, scheduler) =>
         val task = scheduler.scheduleWithFixedDelay(
-          () => if (!stopped) lookup(l, discardCache = true),
+          () =>
+            // scheduleWithFixedDelay stops running a task that throws
+            try if (!stopped) lookup(l, discardCache = true, periodic = true)
+            catch { case NonFatal(_) => },
           interval.toNanos,
           interval.toNanos,
           TimeUnit.NANOSECONDS)
@@ -78,26 +82,40 @@ class PekkoDiscoveryNameResolver(
    */
   override def refresh(): Unit =
     listener.future.onComplete {
-      case Success(l) => lookup(l, discardCache = true)
+      case Success(l) => lookup(l, discardCache = true, periodic = false)
       case Failure(_) => // We never fail this promise
     }
 
-  def lookup(listener: Listener): Unit = lookup(listener, discardCache = false)
+  def lookup(listener: Listener): Unit = lookup(listener, discardCache = false, periodic = false)
 
   /**
    * @param discardCache asks the discovery method to resolve again rather than answer from a cache.
-   *                     Used by the periodic refresh, which would otherwise keep seeing the cached
-   *                     result of a discovery method (such as DNS) that caches for a long time.
+   *                     Used by `refresh` and by the periodic refresh, which would otherwise keep
+   *                     seeing the cached result of a discovery method (such as DNS) that caches
+   *                     for a long time.
+   * @param periodic     whether this is a lookup of the periodic refresh. Such a lookup only ever
+   *                     passes addresses on: when it fails or finds nothing the channel is not told,
+   *                     so that it keeps the addresses it has. Reporting an error (or no addresses)
+   *                     makes some load balancing policies, among them the default `pick_first`,
+   *                     drop connections that still work. If the known addresses did go away, the
+   *                     connections to them fail and the channel asks for a refresh, which does
+   *                     report errors.
    */
-  private def lookup(listener: Listener, discardCache: Boolean): Unit = {
+  private def lookup(listener: Listener, discardCache: Boolean, periodic: Boolean): Unit = {
     val query = Lookup(serviceName, portName, protocol)
-    discovery.lookup(if (discardCache) query.withDiscardCache else query, resolveTimeout).onComplete {
-      case _ if stopped    => // the channel no longer wants updates from this resolver
-      case Success(result) =>
+    val resolved =
+      try discovery.lookup(if (discardCache) query.withDiscardCache else query, resolveTimeout)
+      catch { case NonFatal(e) => Future.failed(e) }
+    resolved.onComplete {
+      case _ if stopped                                            => // the channel no longer wants updates from this resolver
+      case Failure(_) if periodic                                  => // keep the known addresses
+      case Success(result) if periodic && result.addresses.isEmpty => // keep the known addresses
+      case Success(result)                                         =>
         try {
           listener.onAddresses(addresses(result.addresses), Attributes.EMPTY)
         } catch {
-          case e: UnknownHostException =>
+          case _: UnknownHostException if periodic => // keep the known addresses
+          case e: UnknownHostException             =>
             // TODO at least log
             listener.onError(Status.UNKNOWN.withDescription(e.getMessage))
         }

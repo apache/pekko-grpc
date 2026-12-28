@@ -16,6 +16,7 @@ package org.apache.pekko.grpc.internal
 import java.net.InetSocketAddress
 import java.util
 import java.util.concurrent.{ Executors, LinkedBlockingQueue, TimeUnit }
+import java.util.concurrent.atomic.AtomicInteger
 
 import org.apache.pekko
 import pekko.actor.ActorSystem
@@ -47,6 +48,18 @@ class RecordingDiscovery(target: ResolvedTarget) extends ServiceDiscovery {
     discardCacheFlags.add(lookup.discardCache)
     Future.successful(Resolved(lookup.serviceName, List(target)))
   }
+}
+
+/**
+ * Answers the first lookup, the one made on start, with the target. Every later lookup gets
+ * what `later` gives, which may also throw.
+ */
+class FirstThenDiscovery(target: ResolvedTarget, later: Lookup => Future[Resolved]) extends ServiceDiscovery {
+  val lookups = new AtomicInteger()
+
+  def lookup(lookup: Lookup, resolveTimeout: FiniteDuration): Future[Resolved] =
+    if (lookups.incrementAndGet() == 1) Future.successful(Resolved(lookup.serviceName, List(target)))
+    else later(lookup)
 }
 
 class PekkoDiscoveryNameResolverSpec
@@ -158,6 +171,55 @@ class PekkoDiscoveryNameResolverSpec
         discovery.discardCacheFlags.poll(200, TimeUnit.MILLISECONDS) shouldBe null
       } finally scheduler.shutdownNow()
     }
+
+    def periodicLookupsKeepTheKnownAddresses(later: Lookup => Future[Resolved]): Unit = {
+      val discovery = new FirstThenDiscovery(ResolvedTarget("localhost", Some(4040), None), later)
+      val scheduler = Executors.newSingleThreadScheduledExecutor()
+      try {
+        val resolver = new PekkoDiscoveryNameResolver(
+          discovery,
+          80,
+          "service",
+          None,
+          None,
+          1.second,
+          Some((10.millis, scheduler)))
+        // "addresses" for every onAddresses call, with their number, and "error" for every onError call
+        val events = new LinkedBlockingQueue[String]()
+        val listener = new NameResolver.Listener {
+          override def onAddresses(servers: util.List[EquivalentAddressGroup], attributes: Attributes): Unit =
+            events.add(s"addresses ${servers.size}")
+          override def onError(error: Status): Unit = events.add("error")
+        }
+
+        resolver.start(listener)
+
+        events.poll(2, TimeUnit.SECONDS) shouldBe "addresses 1"
+        // the periodic lookups go on, also after one of them failed
+        eventually(discovery.lookups.get should be >= 5)
+        // and the channel heard of none of them
+        events.poll(100, TimeUnit.MILLISECONDS) shouldBe null
+
+        // a refresh requested by the channel does report what it finds
+        resolver.refresh()
+        events.poll(2, TimeUnit.SECONDS) should not be null
+
+        resolver.shutdown()
+      } finally scheduler.shutdownNow()
+    }
+
+    "keep the known addresses when a periodic lookup fails" in
+    periodicLookupsKeepTheKnownAddresses(_ => Future.failed(new RuntimeException("discovery is down")))
+
+    "keep the known addresses when a periodic lookup finds nothing" in
+    periodicLookupsKeepTheKnownAddresses(lookup => Future.successful(Resolved(lookup.serviceName, Nil)))
+
+    "keep the known addresses when a periodic lookup finds only unresolvable hosts" in
+    periodicLookupsKeepTheKnownAddresses(lookup =>
+      Future.successful(Resolved(lookup.serviceName, List(ResolvedTarget("example.invalid", Some(1234), None)))))
+
+    "keep the known addresses, and keep refreshing, when a periodic lookup throws" in
+    periodicLookupsKeepTheKnownAddresses(_ => throw new RuntimeException("discovery is broken"))
 
     "not look the service up periodically without a refresh interval" in {
       val discovery = new RecordingDiscovery(ResolvedTarget("localhost", Some(4040), None))

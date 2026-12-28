@@ -32,7 +32,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.Span
 import org.scalatest.wordspec.AnyWordSpec
 
-import scala.concurrent.{ Await, ExecutionContext }
+import scala.concurrent.{ Await, ExecutionContext, Future }
 import scala.concurrent.duration._
 
 class LoadBalancingIntegrationSpecNetty extends LoadBalancingIntegrationSpec()
@@ -151,6 +151,39 @@ class LoadBalancingIntegrationSpec(config: Config = ConfigFactory.load())
         client.sayHello(HelloRequest("Hello again")).futureValue
         service2.greetings.get should be > 0
       }
+      client.close().futureValue
+    }
+
+    "keep using a working endpoint when the periodic refresh fails or finds nothing" in {
+      val service = new CountingGreeterServiceImpl()
+      val server = Http().newServerAt("127.0.0.1", 0).bind(GreeterServiceHandler(service)).futureValue
+
+      val discovery = MutableServiceDiscovery(List(server))
+      // the default load balancing policy (pick_first) closes its connection when it is told of a
+      // name resolution error or of an empty list of addresses
+      val client = GreeterServiceClient(
+        GrpcClientSettings
+          .usingServiceDiscovery("greeter", discovery)
+          .withTls(false)
+          .withDiscoveryRefreshInterval(20.millis))
+
+      client.sayHello(HelloRequest("Hello")).futureValue
+
+      def requestsSucceedOverSeveralRefreshes(): Unit = {
+        val lookupsBefore = discovery.lookups.size
+        eventually(discovery.lookups.size should be >= lookupsBefore + 5)
+        for (i <- 1 to 10) client.sayHello(HelloRequest(s"Hello $i")).futureValue
+        eventually(discovery.lookups.size should be >= lookupsBefore + 10)
+        for (i <- 1 to 10) client.sayHello(HelloRequest(s"Hello again $i")).futureValue
+      }
+
+      discovery.services = Future.failed(new RuntimeException("discovery is down"))
+      requestsSucceedOverSeveralRefreshes()
+
+      discovery.setServices(Nil)
+      requestsSucceedOverSeveralRefreshes()
+
+      service.greetings.get should be(41)
       client.close().futureValue
     }
 

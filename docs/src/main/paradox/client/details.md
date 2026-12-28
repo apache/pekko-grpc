@@ -74,7 +74,9 @@ a connection fails. Endpoints that are added later are not noticed while the kno
 To pick those up, set `service-discovery.refresh-interval` to a duration (or use
 `GrpcClientSettings.withDiscoveryRefreshInterval`), which makes the client look the service up again at
 that interval. These periodic lookups ask the discovery method to bypass its cache, which DNS discovery
-honours. The setting is off by default and is only effective for the netty backend.
+honours. A periodic lookup that fails or finds no endpoints is ignored: the client keeps the endpoints it
+knows, and only looks for others when its connections to those fail.
+The setting is off by default and is only effective for the netty backend.
 
 Note that load balancing is marked as [experimental](https://github.com/grpc/grpc-java/issues/1771) in grpc-java.
 
