@@ -43,6 +43,15 @@ connection has been closed or shutdown due to errors, respectively. When you are
 you should call `close` on the channel, rather than the individual clients. Calling `close` on a generated client 
 that was created with a shared channel will throw a @apidoc[GrpcClientCloseException].
 
+## Rediscovery after a lost connection
+
+The service is looked up through @extref[Pekko Discovery](pekko:discovery/index.html) when the client
+first connects, and again each time it has to replace a connection that failed or was closed. Since 2.1.0,
+those later lookups ask the discovery method to bypass its cache (`Lookup.withDiscardCache`), as a cached
+answer may be what led to the lost connection. DNS discovery honours this and queries the DNS server again
+instead of answering from its cache until the records expire; other discovery methods may ignore it.
+Expect a DNS query for every reconnect attempt where earlier versions served cached records.
+
 ## Load balancing
 
 When multiple endpoints are discovered for a gRPC client, currently one is

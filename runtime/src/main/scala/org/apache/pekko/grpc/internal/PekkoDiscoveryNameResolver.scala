@@ -44,14 +44,22 @@ class PekkoDiscoveryNameResolver(
     lookup(l)
   }
 
+  /**
+   * Called by grpc-java when the addresses it has may be stale, typically because a connection failed.
+   * The discovery method is asked to resolve again rather than answer from its cache, as a cached
+   * answer may be what led to the failed connection.
+   */
   override def refresh(): Unit =
     listener.future.onComplete {
-      case Success(l) => lookup(l)
+      case Success(l) => lookup(l, discardCache = true)
       case Failure(_) => // We never fail this promise
     }
 
-  def lookup(listener: Listener): Unit = {
-    discovery.lookup(Lookup(serviceName, portName, protocol), resolveTimeout).onComplete {
+  def lookup(listener: Listener): Unit = lookup(listener, discardCache = false)
+
+  private def lookup(listener: Listener, discardCache: Boolean): Unit = {
+    val query = Lookup(serviceName, portName, protocol)
+    discovery.lookup(if (discardCache) query.withDiscardCache else query, resolveTimeout).onComplete {
       case Success(result) =>
         try {
           listener.onAddresses(addresses(result.addresses), Attributes.EMPTY)
