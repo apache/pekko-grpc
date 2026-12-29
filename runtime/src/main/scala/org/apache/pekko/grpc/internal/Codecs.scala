@@ -13,19 +13,30 @@
 
 package org.apache.pekko.grpc.internal
 
+import scala.util.{ Failure, Success, Try }
+
+import io.grpc.Status
+
 import org.apache.pekko
-import pekko.http.javadsl.{ model => jm }
-import pekko.http.scaladsl.{ model => sm }
 import pekko.grpc.GrpcServiceException
 import pekko.grpc.scaladsl.headers.{ `Message-Accept-Encoding`, `Message-Encoding` }
-import io.grpc.Status
-import scala.collection.immutable
-import scala.util.{ Failure, Success, Try }
+import pekko.grpc.scaladsl.{ Metadata, MetadataBuilder }
+import pekko.http.javadsl.{ model => jm }
+import pekko.http.scaladsl.{ model => sm }
 
 object Codecs {
   // TODO should this list be made user-extensible?
-  val supportedCodecs = immutable.Seq(Gzip, Identity)
+  val supportedCodecs = Seq(Gzip, Deflate, Identity)
   private val supportedByName: Map[String, Codec] = supportedCodecs.map(c => c.name -> c).toMap
+
+  /** The supported codec with this message encoding name, if any. */
+  private[grpc] def byName(name: String): Option[Codec] = supportedByName.get(name)
+
+  /** The `grpc-accept-encoding` value listing every supported encoding. */
+  private[grpc] val acceptEncoding: String = supportedCodecs.map(_.name).mkString(",")
+
+  private lazy val acceptEncodingMetadata: Metadata =
+    new MetadataBuilder().addText(`Message-Accept-Encoding`.name, acceptEncoding).build()
 
   private def extractHeaders(request: jm.HttpMessage): Iterable[jm.HttpHeader] = {
     request match {
@@ -41,25 +52,20 @@ object Codecs {
    * Determines the message encoding to use for a server response to a client.
    *
    * @param request the gRPC client request.
-   * @return a codec to compress data frame bodies with, which will be [[Identity]] unless the client specifies support for another supported encoding.
+   * @return a codec to compress data frame bodies with: the first supported encoding in the order of the client's
+   *         `grpc-accept-encoding` headers, or [[Identity]] if the client specifies no supported encoding.
    */
-  def negotiate(request: jm.HttpRequest): Codec = {
-    val headers = extractHeaders(request)
-    val accepted = `Message-Accept-Encoding`.findIn(headers)
-    if (accepted.isEmpty) {
-      Identity
-    } else if (accepted.length == 1) {
-      supportedByName.getOrElse(accepted.head, Identity)
-    } else {
-      accepted.collectFirst { case a if supportedByName.contains(a) => supportedByName(a) }.getOrElse(Identity)
-    }
-  }
+  def negotiate(request: jm.HttpRequest): Codec =
+    `Message-Accept-Encoding`
+      .findIn(extractHeaders(request))
+      .collectFirst { case a if supportedByName.contains(a) => supportedByName(a) }
+      .getOrElse(Identity)
 
   /**
    * Determines the `Message-Encoding` specified in a message.
    *
    * @param message the gRPC message
-   * @return the specified codec to uncompress data frame bodies with, [[Identity]] if no encoding was specified, or [[Failure]] if an unsupported encoding was specified.
+   * @return the specified codec to uncompress data frame bodies with, [[Identity]] if no encoding was specified, or `Failure` if an unsupported encoding was specified.
    */
   def detect(message: jm.HttpMessage): Try[Codec] =
     detect(`Message-Encoding`.findIn(extractHeaders(message)))
@@ -68,7 +74,7 @@ object Codecs {
    * Determines the `Message-Encoding` specified in a gRPC stream to be unmarshalled.
    *
    * @param encoding the specified message encoding.
-   * @return the specified codec to uncompress data frame bodies with, [[Identity]] if no encoding was specified, or [[Failure]] if an unsupported encoding was specified.
+   * @return the specified codec to uncompress data frame bodies with, [[Identity]] if no encoding was specified, or `Failure` if an unsupported encoding was specified.
    */
   def detect(encoding: Option[String]): Try[Codec] =
     encoding
@@ -77,7 +83,9 @@ object Codecs {
           .get(codec)
           .map(Success(_))
           .getOrElse(Failure(new GrpcServiceException(
-            Status.UNIMPLEMENTED.withDescription(s"Message Encoding $encoding is not supported"))))
+            Status.UNIMPLEMENTED.withDescription(s"Message Encoding $codec is not supported"),
+            // the spec asks for the supported encodings here, so a client can fall back to one of them
+            acceptEncodingMetadata)))
       }
       .getOrElse(Success(Identity))
 }

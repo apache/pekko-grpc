@@ -20,27 +20,28 @@ jobs:
     if: github.repository == 'apache/pekko-grpc'
     steps:
       - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # we don't know what commit the last tag was it's safer to get entire repo so previousStableVersion resolves
           fetch-depth: 0
           
       - name: Setup Java 17
-        uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17    
 
       - name: Install sbt
-        uses: sbt/setup-sbt@3afe9cf056c5d139bfc46579af1192d77a2f0821 # v1.4.0
+        uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
 
       - name: Publish
         run: |-
+          scala_213="$(bash .github/scripts/resolve-scala-version.sh scala213)"
           cp .jvmopts-ci .jvmopts
-          sbt +publish
-          sbt ++2.12.21! maven-plugin/publish
-          sbt ++2.13.18! codegen/publish
-          sbt ++3.3.8! codegen/publish
+          # Both Scala versions build the same unsuffixed Maven plugin artifact. Stage only Scala 2.12.
+          sbt 'set LocalProject("maven-plugin") / publish / skip := (LocalProject("maven-plugin") / scalaBinaryVersion).value != "2.12"' +publish
+          # The Scala 2.13 codegen variant is not included in +publish.
+          sbt "++${scala_213}!" codegen/publish
         env:
           NEXUS_USER: ${{ secrets.NEXUS_USER }}
           NEXUS_PW: ${{ secrets.NEXUS_PW }}

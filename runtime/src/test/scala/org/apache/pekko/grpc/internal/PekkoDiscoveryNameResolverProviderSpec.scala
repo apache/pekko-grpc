@@ -21,7 +21,6 @@ import scala.concurrent.ExecutionContext.Implicits._
 import scala.concurrent.Future
 import scala.concurrent.Promise
 import scala.concurrent.duration._
-import scala.collection.immutable
 
 import io.grpc.Attributes
 import io.grpc.NameResolver.Listener
@@ -35,6 +34,7 @@ import pekko.discovery.ServiceDiscovery.Resolved
 import pekko.discovery.ServiceDiscovery.ResolvedTarget
 import pekko.testkit.TestKit
 
+import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.ScalaFutures
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{ Millis, Seconds, Span }
@@ -44,7 +44,12 @@ class PekkoDiscoveryNameResolverProviderSpec
     extends TestKit(ActorSystem())
     with AnyWordSpecLike
     with Matchers
-    with ScalaFutures {
+    with ScalaFutures
+    with BeforeAndAfterAll {
+  override def afterAll(): Unit = {
+    TestKit.shutdownActorSystem(system)
+    super.afterAll()
+  }
 
   implicit override val patienceConfig: PatienceConfig =
     PatienceConfig(timeout = scaled(Span(2, Seconds)), interval = scaled(Span(5, Millis)))
@@ -55,7 +60,7 @@ class PekkoDiscoveryNameResolverProviderSpec
       val discovery = new ServiceDiscovery() {
         override def lookup(lookup: Lookup, resolveTimeout: FiniteDuration): Future[Resolved] = {
           lookup.serviceName should be(serviceName)
-          Future.successful(Resolved(serviceName, immutable.Seq(ResolvedTarget("10.0.0.3", Some(4312), None))))
+          Future.successful(Resolved(serviceName, Seq(ResolvedTarget("10.0.0.3", Some(4312), None))))
         }
       }
       val provider = new PekkoDiscoveryNameResolverProvider(

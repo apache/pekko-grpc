@@ -14,6 +14,7 @@
 package org.apache.pekko.grpc.scaladsl.tools
 
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentLinkedQueue
 
 import org.apache.pekko
 import pekko.discovery.Lookup
@@ -29,7 +30,11 @@ import scala.concurrent.duration.FiniteDuration
  * An In-Memory ServiceDiscovery that only can lookup "greeter"
  */
 final class MutableServiceDiscovery(targets: List[InetSocketAddress]) extends ServiceDiscovery {
-  var services: Future[Resolved] = _
+  // read by the lookups of a client while a test replaces it
+  @volatile var services: Future[Resolved] = null
+
+  /** Every lookup that was made, in order. */
+  val lookups = new ConcurrentLinkedQueue[Lookup]()
 
   setServices(targets)
 
@@ -37,10 +42,11 @@ final class MutableServiceDiscovery(targets: List[InetSocketAddress]) extends Se
     services = Future.successful(
       Resolved(
         "greeter",
-        targets.map(target => ResolvedTarget(target.getHostString, Some(target.getPort), Some(target.getAddress)))))
+        targets.map(target => ResolvedTarget(target.getHostString, Some(target.getPort), Option(target.getAddress)))))
 
   override def lookup(query: Lookup, resolveTimeout: FiniteDuration): Future[Resolved] = {
     require(query.serviceName == "greeter")
+    lookups.add(query)
     services
   }
 }

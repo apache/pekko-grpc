@@ -13,6 +13,8 @@
 
 package org.apache.pekko.grpc.internal
 
+import scala.annotation.nowarn
+
 import org.apache.pekko
 import pekko.actor.{
   ActorSystem,
@@ -25,8 +27,6 @@ import pekko.actor.{
 import pekko.annotation.{ InternalApi, InternalStableApi }
 import pekko.http.javadsl.model.HttpRequest
 
-import scala.annotation.nowarn
-
 /** INTERNAL API */
 @InternalStableApi
 private[internal] class TelemetryExtensionImpl(val spi: TelemetrySpi) extends Extension
@@ -34,6 +34,7 @@ private[internal] class TelemetryExtensionImpl(val spi: TelemetrySpi) extends Ex
 /** INTERNAL API */
 @InternalStableApi
 object TelemetryExtension extends ExtensionId[TelemetryExtensionImpl] with ExtensionIdProvider {
+  @nowarn("msg=the inferred type changes")
   override def lookup = TelemetryExtension
   override def createExtension(system: ExtendedActorSystem) =
     new TelemetryExtensionImpl(TelemetrySpi(system))

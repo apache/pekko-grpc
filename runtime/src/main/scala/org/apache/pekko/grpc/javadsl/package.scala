@@ -18,7 +18,7 @@ import org.apache.pekko
 package object javadsl {
 
   /**
-   * Helper for creating Scala anonymous partial functions from [[pekko.japi.function.Function]]
+   * Helper for creating Scala anonymous partial functions from `pekko.japi.function.Function`
    * instances.
    */
   def scalaAnonymousPartialFunction[A, B, C](

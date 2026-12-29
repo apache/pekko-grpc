@@ -66,7 +66,7 @@ jobs:
           REF: ${{ github.ref_name }}
 
       - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -141,7 +141,7 @@ jobs:
           REF: ${{ github.ref_name }}
 
       - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -171,7 +171,7 @@ jobs:
           PEKKO_GPG_SECRET_KEY: ${{ secrets.PEKKO_GPG_SECRET_KEY }}
 
       - name: Upload source dist
-        uses: apache/tooling-actions/upload-to-atr@ca6ed9e095c40db61c42a90db2599bb2fbc2319f
+        uses: apache/tooling-actions/upload-to-atr@d2badc71f7908ccb4ec94fe2f64b2f85f061b5a2
         with:
           project: pekko-grpc
           version: ${{ steps.generate-source-archive.outputs.version }}
@@ -199,26 +199,23 @@ jobs:
           REF: ${{ github.ref_name }}
 
       - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
 
       - name: Setup Java 17
-        uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
 
       - name: Install sbt
-        uses: sbt/setup-sbt@3afe9cf056c5d139bfc46579af1192d77a2f0821 # v1.4.0
+        uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
 
       # We intentionally do not use the Coursier cache for release candidates,
       # to reduce attack surface
-
-      # Need to check the Scala 2.13 and Scala 3.3 versions used below
-      # before doing a release candidate 
 
       # It would be better to split this into 3 steps, where only the first
       # uses sbt and the signing/staging are done with well-known tools
@@ -226,18 +223,41 @@ jobs:
       - name: Build, sign and stage artifacts
         run: |-
           VERSION=$(echo $REF | sed -e "s/.\(.*\)-.*/\\1/")
+          scala_213="$(bash .github/scripts/resolve-scala-version.sh scala213)"
           echo "$PEKKO_GPG_SECRET_KEY" | gpg --batch --import --import-options import-show
 
-          sbt "set ThisBuild / version := \"$VERSION\"; +publishSigned"
-          sbt "set ThisBuild / version := \"$VERSION\"; ++2.12.21! maven-plugin/publishSigned"
-          sbt "set ThisBuild / version := \"$VERSION\"; ++2.13.18! codegen/publishSigned"
-          sbt "set ThisBuild / version := \"$VERSION\"; ++3.3.8! codegen/publishSigned"
+          # Both Scala versions build the same unsuffixed Maven plugin artifact. Stage only Scala 2.12.
+          sbt "set ThisBuild / version := \"$VERSION\"" \
+            'set LocalProject("maven-plugin") / publish / skip := (LocalProject("maven-plugin") / scalaBinaryVersion).value != "2.12"' \
+            +publishSigned
+          # The Scala 2.13 codegen variant is not included in +publishSigned.
+          sbt "set ThisBuild / version := \"$VERSION\"; ++${scala_213}! codegen/publishSigned"
           sbt "set ThisBuild / version := \"$VERSION\"; sonatypePrepare; set ThisBuild / version := \"$VERSION\"; sonatypeBundleUpload; sonatypeClose"
         env:
           REF: ${{ github.ref_name }}
           PEKKO_GPG_SECRET_KEY: ${{ secrets.PEKKO_GPG_SECRET_KEY }}
           SONATYPE_USERNAME: ${{ secrets.NEXUS_STAGE_DEPLOYER_USER }}
           SONATYPE_PASSWORD: ${{ secrets.NEXUS_STAGE_DEPLOYER_PW }}
+
+      # Automating https://github.com/apache/pekko-site/wiki/Pekko-gRPC-Release#gradle-plugin
+      # The Gradle plugin is built with Gradle, not sbt, and is staged to its own Nexus staging repository.
+      # The GPG key was imported into the keyring by the previous step.
+      - name: Build, sign and stage Gradle plugin
+        run: |-
+          VERSION=$(echo $REF | sed -e "s/.\(.*\)-.*/\\1/")
+          # gradle-plugin derives its version from the sbt build; pin it to the release version, not the RC tag
+          echo "ThisBuild / version := \"$VERSION\"" > version.sbt
+          gpg --export-secret-keys > "$RUNNER_TEMP/secring.gpg"
+          KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^sec/{print substr($5,9); exit}')
+          cd gradle-plugin
+          ./gradlew clean publish closeSonatypeStagingRepository \
+            -Psigning.keyId="$KEY_ID" \
+            -Psigning.password= \
+            -Psigning.secretKeyRingFile="$RUNNER_TEMP/secring.gpg"
+        env:
+          REF: ${{ github.ref_name }}
+          NEXUS_USER: ${{ secrets.NEXUS_STAGE_DEPLOYER_USER }}
+          NEXUS_PW: ${{ secrets.NEXUS_STAGE_DEPLOYER_PW }}
 
   email-template:
     runs-on: ubuntu-24.04

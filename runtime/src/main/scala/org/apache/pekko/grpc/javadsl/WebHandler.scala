@@ -13,7 +13,6 @@
 
 package org.apache.pekko.grpc.javadsl
 
-import java.util
 import java.util.concurrent.CompletionStage
 
 import org.apache.pekko
@@ -21,14 +20,15 @@ import pekko.NotUsed
 import pekko.actor.ClassicActorSystemProvider
 import pekko.annotation.ApiMayChange
 import pekko.grpc.javadsl.ServiceHandler.{ concatOrNotFound, unsupportedMediaType }
-import pekko.http.cors.javadsl.settings.CorsSettings
+import pekko.grpc.scaladsl
 import pekko.http.cors.javadsl.CorsDirectives
+import pekko.http.cors.javadsl.settings.CorsSettings
+import pekko.http.cors.scaladsl.settings.{ CorsSettings => sCorsSettings }
 import pekko.http.javadsl.marshalling.Marshaller
 import pekko.http.javadsl.model.{ HttpRequest, HttpResponse }
 import pekko.http.javadsl.server.Route
 import pekko.http.javadsl.server.directives.RouteAdapter
 import pekko.http.scaladsl.marshalling.{ Marshaller => sMarshaller, ToResponseMarshaller }
-import pekko.grpc.scaladsl
 import pekko.http.scaladsl.server.directives.MarshallingDirectives
 import pekko.japi.function.{ Function => JFunction }
 import pekko.stream.Materializer
@@ -47,7 +47,7 @@ object WebHandler {
    *  - Otherwise if the request is not handled by one of the provided handlers, a _404: Not Found_ response is produced.
    */
   def grpcWebHandler(
-      handlers: util.List[JFunction[HttpRequest, CompletionStage[HttpResponse]]],
+      handlers: java.lang.Iterable[JFunction[HttpRequest, CompletionStage[HttpResponse]]],
       as: ClassicActorSystemProvider,
       mat: Materializer): JFunction[HttpRequest, CompletionStage[HttpResponse]] =
     grpcWebHandler(handlers, as, mat, scaladsl.WebHandler.defaultCorsSettings)
@@ -71,15 +71,21 @@ object WebHandler {
    *  - Otherwise if the request is not handled by one of the provided handlers, a _404: Not Found_ response is produced.
    */
   def grpcWebHandler(
-      handlers: util.List[JFunction[HttpRequest, CompletionStage[HttpResponse]]],
+      handlers: java.lang.Iterable[JFunction[HttpRequest, CompletionStage[HttpResponse]]],
       as: ClassicActorSystemProvider,
       mat: Materializer,
       corsSettings: CorsSettings): JFunction[HttpRequest, CompletionStage[HttpResponse]] = {
     import scala.jdk.CollectionConverters._
 
-    val servicesHandler = concatOrNotFound(handlers.asScala.toList: _*)
+    val servicesHandler = concatOrNotFound(handlers.asScala.toList *)
     val servicesRoute = RouteAdapter(MarshallingDirectives.handleWith(servicesHandler.apply(_)))
-    val handler = asyncHandler(CorsDirectives.cors(corsSettings, () => servicesRoute), as, mat)
+    // scaladsl.CorsSettings extends the javadsl one, and every settings instance in practice is
+    // a scaladsl one, so this reaches the credentials policy without a javadsl-side conversion
+    val settings = corsSettings match {
+      case s: sCorsSettings => scaladsl.WebHandler.withCredentialsPolicy(s, as.classicSystem)
+      case other            => other
+    }
+    val handler = asyncHandler(CorsDirectives.cors(settings, () => servicesRoute), as, mat)
     (req: HttpRequest) =>
       if (scaladsl.ServiceHandler.isGrpcWebRequest(req) /*|| scaladsl.WebHandler.isCorsPreflightRequest(req)*/ )
         handler(req)

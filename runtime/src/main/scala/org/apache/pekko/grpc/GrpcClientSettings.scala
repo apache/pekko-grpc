@@ -13,24 +13,42 @@
 
 package org.apache.pekko.grpc
 
-import org.apache.pekko
-import pekko.actor.ClassicActorSystemProvider
-import pekko.annotation.{ ApiMayChange, InternalApi }
-import pekko.discovery.{ Discovery, ServiceDiscovery }
-import pekko.discovery.ServiceDiscovery.{ Resolved, ResolvedTarget }
-import pekko.grpc.internal.HardcodedServiceDiscovery
-import pekko.util.Helpers
-import com.typesafe.config.{ Config, ConfigValueFactory }
-import io.grpc.CallCredentials
-import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
-import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider
 import javax.net.ssl.{ SSLContext, TrustManager }
 
-import scala.collection.immutable
 import scala.concurrent.duration.{ Duration, _ }
 import scala.jdk.DurationConverters._
 
+import io.grpc.CallCredentials
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider
+
+import org.apache.pekko
+import pekko.actor.ClassicActorSystemProvider
+import pekko.annotation.{ ApiMayChange, InternalApi }
+import pekko.discovery.ServiceDiscovery.{ Resolved, ResolvedTarget }
+import pekko.discovery.{ Discovery, ServiceDiscovery }
+import pekko.grpc.internal.{ AbstractGrpcProtocol, Codecs, HardcodedServiceDiscovery, Identity }
+import pekko.util.Helpers
+
+import com.typesafe.config.{ Config, ConfigValueFactory }
+
 object GrpcClientSettings {
+
+  /**
+   * INTERNAL API
+   *
+   * Converts a Java API deadline. `null` means no deadline, as `Duration.Inf` does in the Scala API.
+   * A duration too long for a `FiniteDuration` (about 292 years) also means no deadline, and one too
+   * negative for it has already expired.
+   */
+  @InternalApi
+  private[grpc] def javaDeadline(deadline: java.time.Duration): Duration =
+    if (deadline == null) Duration.Inf
+    else
+      try deadline.toScala
+      catch {
+        case _: IllegalArgumentException => if (deadline.isNegative) Duration.Zero else Duration.Inf
+      }
 
   /**
    * Create a client that uses a static host and port. Default configuration
@@ -158,7 +176,31 @@ object GrpcClientSettings {
       getOptionalString(clientConfiguration, "user-agent"),
       clientConfiguration.getBoolean("use-tls"),
       getOptionalString(clientConfiguration, "load-balancing-policy"),
-      clientConfiguration.getString("backend"))
+      clientConfiguration.getString("backend"),
+      maxInboundMessageSize = getIntWithDefault(
+        clientConfiguration,
+        "max-inbound-message-size",
+        AbstractGrpcProtocol.DefaultMaxInboundMessageSize),
+      verifyHostname = clientConfiguration.getBoolean("verify-hostname"),
+      minimumTlsVersion =
+        getOptionalString(clientConfiguration, "minimum-tls-version").map(SSLContextUtils.requireKnownTlsVersion),
+      compression = getCompression(clientConfiguration))
+
+  // like max-inbound-message-size, a missing key must not fail for a hand-assembled Config
+  private def getCompression(config: Config): Option[String] =
+    if (config.hasPath("compression")) compressionName(config.getString("compression")) else None
+
+  /** No compression is expressed as `None`, whether it was configured as "" or as "identity". */
+  private def compressionName(value: String): Option[String] =
+    value match {
+      case "" | Identity.name => None
+      case other              => Some(other)
+    }
+
+  // `fromConfig(Config)` is public API and is called with hand-assembled Configs that do not
+  // necessarily fall back on `pekko.grpc.client."*"`, so a missing key must not fail.
+  private def getIntWithDefault(config: Config, path: String, default: Int): Int =
+    if (config.hasPath(path)) config.getInt(path) else default
 
   private def getOptionalString(config: Config, path: String): Option[String] =
     config.getString(path) match {
@@ -183,7 +225,7 @@ object GrpcClientSettings {
    */
   @InternalApi
   private[grpc] def staticServiceDiscovery(host: String, port: Int) =
-    new HardcodedServiceDiscovery(Resolved(host, immutable.Seq(ResolvedTarget(host, Some(port), None))))
+    new HardcodedServiceDiscovery(Resolved(host, Seq(ResolvedTarget(host, Some(port), None))))
 
 }
 
@@ -206,7 +248,11 @@ final class GrpcClientSettings private (
     val useTls: Boolean,
     val loadBalancingPolicy: Option[String],
     val backend: String,
-    val channelBuilderOverrides: NettyChannelBuilder => NettyChannelBuilder = identity) {
+    val channelBuilderOverrides: NettyChannelBuilder => NettyChannelBuilder = identity,
+    val maxInboundMessageSize: Int,
+    val verifyHostname: Boolean,
+    val minimumTlsVersion: Option[String],
+    val compression: Option[String]) {
   require(
     sslContext.isEmpty || trustManager.isEmpty,
     "Configuring the sslContext or the trustManager is mutually exclusive")
@@ -214,6 +260,13 @@ final class GrpcClientSettings private (
     if (sslContext.isDefined) sslProvider.forall(_ == SslProvider.JDK) else true,
     "When sslContext is configured, sslProvider must not set to something different than JDK")
   require(backend == "netty" || backend == "pekko-http", "backend should be 'netty' or 'pekko-http'")
+  require(
+    maxInboundMessageSize > 0,
+    s"maxInboundMessageSize must be positive, was [$maxInboundMessageSize]")
+  require(
+    compression.forall(Codecs.byName(_).isDefined),
+    s"compression should be one of ${Codecs.supportedCodecs.map(_.name).mkString("'", "', '", "'")}, " +
+    s"but was [${compression.getOrElse("")}]")
 
   /**
    * If using ServiceDiscovery and no port is returned use this one.
@@ -235,6 +288,11 @@ final class GrpcClientSettings private (
   def withResolveTimeout(value: FiniteDuration): GrpcClientSettings = copy(resolveTimeout = value)
 
   /**
+   * Java API: How long to wait for service discovery to resolve the service.
+   */
+  def withResolveTimeout(value: java.time.Duration): GrpcClientSettings = copy(resolveTimeout = value.toScala)
+
+  /**
    * When using service discovery, port name is the optional parameter to filter the requests. Looking up a service
    * may return multiple ports (http/https/...) if the remote process only serves the grpc service on a specific port
    * you must use this setting.
@@ -250,7 +308,8 @@ final class GrpcClientSettings private (
   /**
    * Each call will have this deadline.
    */
-  def withDeadline(value: java.time.Duration): GrpcClientSettings = copy(deadline = Duration.fromNanos(value.toNanos))
+  def withDeadline(value: java.time.Duration): GrpcClientSettings =
+    copy(deadline = GrpcClientSettings.javaDeadline(value))
 
   /**
    * Provides a custom `User-Agent` for the application.
@@ -268,6 +327,15 @@ final class GrpcClientSettings private (
 
   def withLoadBalancingPolicy(loadBalancingPolicy: String): GrpcClientSettings =
     copy(loadBalancingPolicy = Some(loadBalancingPolicy))
+
+  /**
+   * Set the minimum TLS protocol version to use. Accepted values: "TLSv1.2", "TLSv1.3".
+   * On older JDKs that do not support the specified version, the connection will fail.
+   * @throws IllegalArgumentException if `version` is not one of the accepted values
+   * @since 2.0.0
+   */
+  def withMinimumTlsVersion(version: String): GrpcClientSettings =
+    copy(minimumTlsVersion = Some(SSLContextUtils.requireKnownTlsVersion(version)))
 
   /**
    * How many times to retry establishing a connection before failing the client
@@ -289,6 +357,35 @@ final class GrpcClientSettings private (
   def withBackend(value: String): GrpcClientSettings =
     copy(backend = value)
 
+  /**
+   * Maximum allowed size for inbound gRPC messages (in bytes).
+   * Applies to the decompressed message size. Messages exceeding this limit
+   * will be rejected with RESOURCE_EXHAUSTED status.
+   * @since 1.3.0
+   */
+  def withMaxInboundMessageSize(value: Int): GrpcClientSettings =
+    copy(maxInboundMessageSize = value)
+
+  /**
+   * Whether to verify the server's hostname against its TLS certificate (RFC 2818).
+   * When false, the client accepts any valid certificate regardless of hostname.
+   * This is insecure and should only be used for testing.
+   * Only effective for the pekko-http backend; the netty backend always verifies.
+   * @since 2.0.0
+   */
+  def withVerifyHostname(value: Boolean): GrpcClientSettings =
+    copy(verifyHostname = value)
+
+  /**
+   * The message encoding to compress requests with: `gzip`, `deflate`, or `identity` for no compression,
+   * which is the default. A client can't know which encodings a server supports, so only enable compression
+   * for servers known to support it.
+   * Applies to both the netty and the pekko-http backend.
+   * @since 2.0.0
+   */
+  def withCompression(value: String): GrpcClientSettings =
+    copy(compression = GrpcClientSettings.compressionName(value))
+
   private def copy(
       serviceName: String = serviceName,
       servicePortName: Option[String] = servicePortName,
@@ -306,7 +403,11 @@ final class GrpcClientSettings private (
       connectionAttempts: Option[Int] = connectionAttempts,
       loadBalancingPolicy: Option[String] = loadBalancingPolicy,
       backend: String = backend,
-      channelBuilderOverrides: NettyChannelBuilder => NettyChannelBuilder = channelBuilderOverrides)
+      channelBuilderOverrides: NettyChannelBuilder => NettyChannelBuilder = channelBuilderOverrides,
+      maxInboundMessageSize: Int = maxInboundMessageSize,
+      verifyHostname: Boolean = verifyHostname,
+      minimumTlsVersion: Option[String] = minimumTlsVersion,
+      compression: Option[String] = compression)
       : GrpcClientSettings =
     new GrpcClientSettings(
       callCredentials = callCredentials,
@@ -326,5 +427,9 @@ final class GrpcClientSettings private (
       connectionAttempts = connectionAttempts,
       loadBalancingPolicy = loadBalancingPolicy,
       backend = backend,
-      channelBuilderOverrides = channelBuilderOverrides)
+      channelBuilderOverrides = channelBuilderOverrides,
+      maxInboundMessageSize = maxInboundMessageSize,
+      verifyHostname = verifyHostname,
+      minimumTlsVersion = minimumTlsVersion,
+      compression = compression)
 }

@@ -15,5 +15,5 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Upgrade to io.grpc 1.60 caused this bin compat issue
-ProblemFilters.exclude[DirectMissingMethodProblem]("org.apache.pekko.grpc.internal.PekkoDiscoveryNameResolverProvider.this")
+# Remove deprecated scalaPartialFunction
+ProblemFilters.exclude[DirectMissingMethodProblem]("org.apache.pekko.grpc.javadsl.package.scalaPartialFunction")

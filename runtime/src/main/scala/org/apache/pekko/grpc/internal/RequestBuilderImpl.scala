@@ -13,20 +13,24 @@
 
 package org.apache.pekko.grpc.internal
 
+import java.time.{ Duration => JDuration }
 import java.util.concurrent.CompletionStage
+
+import scala.concurrent.duration.Duration
+import scala.concurrent.{ ExecutionContext, Future }
+import scala.jdk.FutureConverters._
+
+import io.grpc._
 
 import org.apache.pekko
 import pekko.NotUsed
 import pekko.annotation.{ InternalApi, InternalStableApi }
 import pekko.grpc.{ GrpcClientSettings, GrpcResponseMetadata, GrpcServiceException, GrpcSingleResponse }
-import pekko.stream.{ Graph, Materializer, SourceShape }
+import pekko.http.scaladsl.util.FastFuture
 import pekko.stream.javadsl.{ Source => JavaSource }
 import pekko.stream.scaladsl.{ Keep, Sink, Source }
+import pekko.stream.{ Graph, Materializer, SourceShape }
 import pekko.util.ByteString
-import io.grpc._
-
-import scala.concurrent.{ ExecutionContext, Future }
-import scala.jdk.FutureConverters._
 
 /**
  * INTERNAL API
@@ -52,7 +56,7 @@ final class ScalaUnaryRequestBuilder[I, O](
     NettyClientUtils.callOptionsWithDeadline(defaultOptions, settings)
 
   override def invoke(request: I): Future[O] =
-    channel.invoke(request, headers, descriptor, defaultOptions).recoverWith(RequestBuilderImpl.richError)
+    channel.invoke(request, headers, descriptor, callOptionsWithDeadline()).recoverWith(RequestBuilderImpl.richError)
 
   override def invokeWithMetadata(request: I): Future[GrpcSingleResponse[O]] =
     channel
@@ -61,6 +65,9 @@ final class ScalaUnaryRequestBuilder[I, O](
 
   override def withHeaders(headers: MetadataImpl): ScalaUnaryRequestBuilder[I, O] =
     new ScalaUnaryRequestBuilder[I, O](descriptor, channel, defaultOptions, settings, headers)
+
+  override def setDeadline(deadline: Duration): ScalaUnaryRequestBuilder[I, O] =
+    new ScalaUnaryRequestBuilder[I, O](descriptor, channel, defaultOptions, settings.withDeadline(deadline), headers)
 }
 
 /**
@@ -93,6 +100,14 @@ final class JavaUnaryRequestBuilder[I, O](
 
   override def withHeaders(headers: MetadataImpl): JavaUnaryRequestBuilder[I, O] =
     new JavaUnaryRequestBuilder[I, O](descriptor, channel, defaultOptions, settings, headers)
+
+  override def setDeadline(deadline: JDuration): JavaUnaryRequestBuilder[I, O] =
+    new JavaUnaryRequestBuilder[I, O](
+      descriptor,
+      channel,
+      defaultOptions,
+      settings.withDeadline(RequestBuilderImpl.toScalaDeadline(deadline)),
+      headers)
 }
 
 /**
@@ -151,6 +166,10 @@ final class ScalaClientStreamingRequestBuilder[I, O](
 
   override def withHeaders(headers: MetadataImpl): ScalaClientStreamingRequestBuilder[I, O] =
     new ScalaClientStreamingRequestBuilder[I, O](descriptor, channel, defaultOptions, settings, headers)
+
+  override def setDeadline(deadline: Duration): ScalaClientStreamingRequestBuilder[I, O] =
+    new ScalaClientStreamingRequestBuilder[I, O](descriptor, channel, defaultOptions, settings.withDeadline(deadline),
+      headers)
 }
 
 /**
@@ -184,6 +203,14 @@ final class JavaClientStreamingRequestBuilder[I, O](
 
   override def withHeaders(headers: MetadataImpl): JavaClientStreamingRequestBuilder[I, O] =
     new JavaClientStreamingRequestBuilder[I, O](descriptor, channel, defaultOptions, settings, headers)
+
+  override def setDeadline(deadline: JDuration): JavaClientStreamingRequestBuilder[I, O] =
+    new JavaClientStreamingRequestBuilder[I, O](
+      descriptor,
+      channel,
+      defaultOptions,
+      settings.withDeadline(RequestBuilderImpl.toScalaDeadline(deadline)),
+      headers)
 }
 
 /**
@@ -221,6 +248,10 @@ final class ScalaServerStreamingRequestBuilder[I, O](
 
   override def withHeaders(headers: MetadataImpl): ScalaServerStreamingRequestBuilder[I, O] =
     new ScalaServerStreamingRequestBuilder[I, O](descriptor, channel, defaultOptions, settings, headers)
+
+  override def setDeadline(deadline: Duration): ScalaServerStreamingRequestBuilder[I, O] =
+    new ScalaServerStreamingRequestBuilder[I, O](descriptor, channel, defaultOptions, settings.withDeadline(deadline),
+      headers)
 }
 
 /**
@@ -254,6 +285,14 @@ final class JavaServerStreamingRequestBuilder[I, O](
 
   override def withHeaders(headers: MetadataImpl): JavaServerStreamingRequestBuilder[I, O] =
     new JavaServerStreamingRequestBuilder[I, O](descriptor, channel, defaultOptions, settings, headers)
+
+  override def setDeadline(deadline: JDuration): JavaServerStreamingRequestBuilder[I, O] =
+    new JavaServerStreamingRequestBuilder[I, O](
+      descriptor,
+      channel,
+      defaultOptions,
+      settings.withDeadline(RequestBuilderImpl.toScalaDeadline(deadline)),
+      headers)
 }
 
 /**
@@ -292,6 +331,10 @@ final class ScalaBidirectionalStreamingRequestBuilder[I, O](
 
   override def withHeaders(headers: MetadataImpl): ScalaBidirectionalStreamingRequestBuilder[I, O] =
     new ScalaBidirectionalStreamingRequestBuilder[I, O](descriptor, channel, defaultOptions, settings, headers)
+
+  override def setDeadline(deadline: Duration): ScalaBidirectionalStreamingRequestBuilder[I, O] =
+    new ScalaBidirectionalStreamingRequestBuilder[I, O](descriptor, channel, defaultOptions,
+      settings.withDeadline(deadline), headers)
 }
 
 /**
@@ -326,6 +369,14 @@ final class JavaBidirectionalStreamingRequestBuilder[I, O](
 
   override def withHeaders(headers: MetadataImpl): JavaBidirectionalStreamingRequestBuilder[I, O] =
     new JavaBidirectionalStreamingRequestBuilder[I, O](descriptor, channel, defaultOptions, settings, headers)
+
+  override def setDeadline(deadline: JDuration): JavaBidirectionalStreamingRequestBuilder[I, O] =
+    new JavaBidirectionalStreamingRequestBuilder[I, O](
+      descriptor,
+      channel,
+      defaultOptions,
+      settings.withDeadline(RequestBuilderImpl.toScalaDeadline(deadline)),
+      headers)
 }
 
 /**
@@ -344,12 +395,19 @@ trait MetadataOperations[T <: MetadataOperations[T]] {
 }
 
 object RequestBuilderImpl {
+
+  /**
+   * A null deadline means no deadline, as with `Duration.Inf` in the Scala API
+   */
+  def toScalaDeadline(deadline: JDuration): Duration =
+    GrpcClientSettings.javaDeadline(deadline)
+
   def richErrorStream[U]: PartialFunction[Throwable, Graph[SourceShape[U], NotUsed]] = {
     case item => Source.failed(RequestBuilderImpl.lift(item))
   }
 
   def richError[U]: PartialFunction[Throwable, Future[U]] = {
-    case item => Future.failed(RequestBuilderImpl.lift(item))
+    case item => FastFuture.failed(RequestBuilderImpl.lift(item))
   }
 
   def lift(item: Throwable): scala.Throwable = item match {

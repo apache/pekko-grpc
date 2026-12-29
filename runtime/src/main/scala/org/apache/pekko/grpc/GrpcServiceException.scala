@@ -13,14 +13,16 @@
 
 package org.apache.pekko.grpc
 
-import io.grpc.{ Status, StatusRuntimeException }
-import org.apache.pekko
-import pekko.annotation.ApiMayChange
-import pekko.grpc.scaladsl.{ Metadata, MetadataBuilder }
-import pekko.grpc.internal.{ GrpcMetadataImpl, JavaMetadataImpl, RichGrpcMetadataImpl }
+import scala.jdk.CollectionConverters._
+
 import com.google.protobuf.any.Any
 import io.grpc.protobuf.StatusProto
-import scala.jdk.CollectionConverters._
+import io.grpc.{ Status, StatusRuntimeException }
+
+import org.apache.pekko
+import pekko.annotation.ApiMayChange
+import pekko.grpc.internal.{ JavaMetadataImpl, RichGrpcMetadataImpl }
+import pekko.grpc.scaladsl.{ Metadata, MetadataBuilder }
 
 object GrpcServiceException {
 
@@ -30,7 +32,7 @@ object GrpcServiceException {
   def create(
       code: com.google.rpc.Code,
       message: String,
-      details: java.util.List[scalapb.GeneratedMessage]): GrpcServiceException = {
+      details: java.lang.Iterable[? <: scalapb.GeneratedMessage]): GrpcServiceException = {
     apply(code, message, details.asScala.toVector)
   }
 
@@ -48,7 +50,9 @@ object GrpcServiceException {
 
     val statusRuntimeException = StatusProto.toStatusRuntimeException(status.build)
 
-    new GrpcServiceException(statusRuntimeException.getStatus, new GrpcMetadataImpl(statusRuntimeException.getTrailers))
+    new GrpcServiceException(
+      statusRuntimeException.getStatus,
+      new RichGrpcMetadataImpl(statusRuntimeException.getStatus, statusRuntimeException.getTrailers))
   }
 
   private def toJavaProto(scalaPbSource: com.google.protobuf.any.Any): com.google.protobuf.Any = {

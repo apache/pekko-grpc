@@ -14,6 +14,10 @@
 package org.apache.pekko.grpc.maven
 
 import java.io.{ ByteArrayOutputStream, File, PrintStream }
+import java.lang.invoke.{ MethodHandle, MethodHandles, MethodType }
+import java.nio.charset.StandardCharsets
+
+import scala.collection.concurrent.TrieMap
 
 import org.apache.pekko
 import pekko.grpc.gen.{ CodeGenerator, Logger, ProtocSettings }
@@ -35,6 +39,9 @@ import scala.util.control.NoStackTrace
 object AbstractGenerateMojo {
   case class ProtocError(file: String, line: Int, pos: Int, message: String)
   private val ProtocErrorRegex = """(\w+\.\w+):(\d+):(\d+):\s(.*)""".r
+  private val publicLookup = MethodHandles.publicLookup()
+  private val generatorConstructorType = MethodType.methodType(Void.TYPE)
+  private val generatorConstructors = TrieMap.empty[String, MethodHandle]
 
   /** @return a left(parsed error) or a right(original error string) if it cannot be parsed */
   def parseError(errorLine: String): Either[ProtocError, String] =
@@ -45,11 +52,20 @@ object AbstractGenerateMojo {
         Right(unknown)
     }
 
+  private def loadExtraGenerator(className: String): CodeGenerator =
+    generatorConstructors.getOrElseUpdate(className, constructorHandle(className)).invoke()
+      .asInstanceOf[CodeGenerator]
+
+  private def constructorHandle(className: String): MethodHandle = {
+    val clazz = Class.forName(className)
+    publicLookup.findConstructor(clazz, generatorConstructorType)
+  }
+
   private def captureStdOutAndErr[T](block: => T): (String, String, T) = {
     val errBao = new ByteArrayOutputStream()
-    val errPrinter = new PrintStream(errBao, true, "UTF-8")
+    val errPrinter = new PrintStream(errBao, true, StandardCharsets.UTF_8)
     val outBao = new ByteArrayOutputStream()
-    val outPrinter = new PrintStream(outBao, true, "UTF-8")
+    val outPrinter = new PrintStream(outBao, true, StandardCharsets.UTF_8)
     val originalOut = System.out
     val originalErr = System.err
     System.setOut(outPrinter)
@@ -62,7 +78,7 @@ object AbstractGenerateMojo {
         System.setErr(originalErr)
       }
 
-    (outBao.toString("UTF-8"), errBao.toString("UTF-8"), t)
+    (outBao.toString(StandardCharsets.UTF_8), errBao.toString(StandardCharsets.UTF_8), t)
   }
 
   sealed trait Language {
@@ -139,7 +155,7 @@ abstract class AbstractGenerateMojo @Inject() (buildContext: BuildContext) exten
     }
   }
 
-  lazy val normalizedProtoPaths: Seq[File] = {
+  def normalizedProtoPaths: Seq[File] = {
     import scala.jdk.CollectionConverters._
     protoPaths.asScala.map(normalize).toSeq
   }
@@ -181,8 +197,7 @@ abstract class AbstractGenerateMojo @Inject() (buildContext: BuildContext) exten
     } else {
       import scala.jdk.CollectionConverters._
       val loadedExtraGenerators =
-        extraGenerators.asScala.map(cls =>
-          Class.forName(cls).getDeclaredConstructor().newInstance().asInstanceOf[CodeGenerator])
+        extraGenerators.asScala.map(AbstractGenerateMojo.loadExtraGenerator)
 
       val targets = language match {
         case Java =>

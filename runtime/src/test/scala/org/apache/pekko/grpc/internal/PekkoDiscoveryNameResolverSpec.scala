@@ -14,25 +14,51 @@
 package org.apache.pekko.grpc.internal
 
 import java.net.InetSocketAddress
+import java.util.concurrent.{ LinkedBlockingQueue, TimeUnit }
 
 import org.apache.pekko
 import pekko.actor.ActorSystem
+import pekko.discovery.{ Lookup, ServiceDiscovery }
+import pekko.discovery.ServiceDiscovery.{ Resolved, ResolvedTarget }
 import pekko.grpc.{ GrpcClientSettings, GrpcServiceException }
 import pekko.testkit.TestKit
 import io.grpc.Status
+import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.ScalaFutures
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{ Millis, Seconds, Span }
 import org.scalatest.wordspec.AnyWordSpecLike
 
 import scala.jdk.CollectionConverters._
-import scala.concurrent.ExecutionContext
+import scala.concurrent.{ ExecutionContext, Future }
+import scala.concurrent.duration._
+
+class StaticDiscovery(targets: ResolvedTarget*) extends ServiceDiscovery {
+  def lookup(lookup: Lookup, resolveTimeout: FiniteDuration): Future[Resolved] =
+    Future.successful(Resolved(lookup.serviceName, targets.toList))
+}
+
+/** Records, for every lookup it is asked for, whether that lookup asked to bypass the cache. */
+class RecordingDiscovery(target: ResolvedTarget) extends ServiceDiscovery {
+  val discardCacheFlags = new LinkedBlockingQueue[java.lang.Boolean]()
+
+  def lookup(lookup: Lookup, resolveTimeout: FiniteDuration): Future[Resolved] = {
+    discardCacheFlags.add(lookup.discardCache)
+    Future.successful(Resolved(lookup.serviceName, List(target)))
+  }
+}
 
 class PekkoDiscoveryNameResolverSpec
     extends TestKit(ActorSystem())
     with AnyWordSpecLike
     with Matchers
-    with ScalaFutures {
+    with ScalaFutures
+    with BeforeAndAfterAll {
+  override def afterAll(): Unit = {
+    TestKit.shutdownActorSystem(system)
+    super.afterAll()
+  }
+
   implicit val ex: ExecutionContext = system.dispatcher
   implicit override val patienceConfig: PatienceConfig =
     PatienceConfig(timeout = scaled(Span(2, Seconds)), interval = scaled(Span(5, Millis)))
@@ -47,14 +73,56 @@ class PekkoDiscoveryNameResolverSpec
 
       val exception = probe.future.failed.futureValue.asInstanceOf[GrpcServiceException]
       exception shouldBe an[GrpcServiceException]
-      exception.status.getCode == Status.UNKNOWN.getCode
+      exception.status.getCode shouldBe Status.UNKNOWN.getCode
       // FIXME: This description is not portable - it arises from native function response, which differs by OS
       // exception.status.getDescription should equal(host + ": Name or service not known")
     }
 
+    "skip unresolvable hosts and keep the resolvable ones" in {
+      val discovery = new StaticDiscovery(
+        ResolvedTarget("example.invalid", Some(1234), None),
+        ResolvedTarget("localhost", Some(4040), None))
+      val resolver = new PekkoDiscoveryNameResolver(discovery, 80, "service", None, None, 1.second)
+      val probe = new NameResolverListenerProbe()
+
+      resolver.start(probe)
+
+      val addresses = probe.future.futureValue.flatMap(_.getAddresses.asScala)
+      addresses match {
+        case Seq(address: InetSocketAddress) =>
+          address.getPort should be(4040)
+          address.getAddress.getHostName should be("localhost")
+        case other =>
+          fail(s"Expected only the resolvable address, got $other")
+      }
+    }
+
+    "report an error when no host can be resolved" in {
+      val discovery = new StaticDiscovery(
+        ResolvedTarget("example.invalid", Some(1234), None),
+        ResolvedTarget("other.invalid", Some(5678), None))
+      val resolver = new PekkoDiscoveryNameResolver(discovery, 80, "service", None, None, 1.second)
+      val probe = new NameResolverListenerProbe()
+
+      resolver.start(probe)
+
+      val exception = probe.future.failed.futureValue.asInstanceOf[GrpcServiceException]
+      exception.status.getCode shouldBe Status.UNKNOWN.getCode
+    }
+
+    "bypass the discovery cache when asked to refresh, but not on start" in {
+      val discovery = new RecordingDiscovery(ResolvedTarget("localhost", Some(4040), None))
+      val resolver = new PekkoDiscoveryNameResolver(discovery, 80, "service", None, None, 1.second)
+
+      resolver.start(new NameResolverListenerProbe())
+      discovery.discardCacheFlags.poll(2, TimeUnit.SECONDS) shouldBe false
+
+      resolver.refresh()
+      discovery.discardCacheFlags.poll(2, TimeUnit.SECONDS) shouldBe true
+    }
+
     "support serving a static host/port" in {
-      // Unfortunately it needs to be an actually resolvable address...
-      val host = "akka.io"
+      val host = "localhost"
       val port = 4040
       val resolver = PekkoDiscoveryNameResolver(GrpcClientSettings.connectToServiceAt(host, port))
       val probe = new NameResolverListenerProbe()

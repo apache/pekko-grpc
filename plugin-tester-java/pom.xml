@@ -24,9 +24,9 @@
     <maven.compiler.target>17</maven.compiler.target>
     <maven-dependency-plugin.version>3.11.0</maven-dependency-plugin.version>
     <maven-exec-plugin.version>3.6.3</maven-exec-plugin.version>
-    <pekko.version>2.0.0-M3</pekko.version>
-    <pekko.http.version>2.0.0-M1</pekko.http.version>
-    <grpc.version>1.82.1</grpc.version> <!-- checked synced by VersionSyncCheckPlugin -->
+    <pekko.version>2.1.0</pekko.version>
+    <pekko.http.version>2.0.1</pekko.http.version>
+    <grpc.version>1.86.0</grpc.version> <!-- checked synced by VersionSyncCheckPlugin -->
     <project.encoding>UTF-8</project.encoding>
   </properties>
 
@@ -71,6 +71,38 @@
       <version>${pekko.version}</version>
     </dependency>
 
+
+    <!-- for the ML-KEM key exchange examples, which run as tests -->
+    <dependency>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bcprov-jdk18on</artifactId>
+      <version>1.87</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bctls-jdk18on</artifactId>
+      <version>1.87</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bcpkix-jdk18on</artifactId>
+      <version>1.87</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.conscrypt</groupId>
+      <artifactId>conscrypt-openjdk-uber</artifactId>
+      <version>2.10.0</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>6.1.1</version>
+      <scope>test</scope>
+    </dependency>
 
     <!-- Needed for the generated client -->
     <dependency>

@@ -26,13 +26,13 @@ import io.grpc.Status.Code
 import io.grpc.StatusRuntimeException
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.concurrent.ScalaFutures
-import org.scalatest.exceptions.TestFailedException
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.Span
 import org.scalatest.wordspec.AnyWordSpec
 
 import scala.concurrent.{ Await, ExecutionContext, Future }
 import scala.concurrent.duration._
+import scala.jdk.CollectionConverters._
 
 class NonBalancingIntegrationSpecNetty extends NonBalancingIntegrationSpec("netty")
 class NonBalancingIntegrationSpecPekkoHttp extends NonBalancingIntegrationSpec("pekko-http")
@@ -47,6 +47,9 @@ class NonBalancingIntegrationSpec(backend: String)
     ConfigFactory.parseString(s"""pekko.grpc.client."*".backend = "$backend" """).withFallback(ConfigFactory.load()))
   implicit val mat: Materializer = SystemMaterializer(system).materializer
   implicit val ec: ExecutionContext = system.dispatcher
+
+  // Exercise connection failures, not DNS failures. Port 0 cannot be a listening endpoint.
+  private val unreachableEndpoint = new InetSocketAddress("127.0.0.1", 0)
 
   override implicit val patienceConfig: PatienceConfig = PatienceConfig(10.seconds, Span(10, org.scalatest.time.Millis))
 
@@ -70,6 +73,26 @@ class NonBalancingIntegrationSpec(backend: String)
       service1.greetings.get + service2.greetings.get should be(numberOfRequests)
       service1.greetings.get should (be(0).or(be(numberOfRequests)))
       service2.greetings.get should (be(0).or(be(numberOfRequests)))
+    }
+
+    "pass the service port name and protocol to the discovery lookup" in {
+      val service = new CountingGreeterServiceImpl()
+      val server = Http().newServerAt("127.0.0.1", 0).bind(GreeterServiceHandler(service)).futureValue
+
+      val discovery = MutableServiceDiscovery(List(server))
+      val client = GreeterServiceClient(
+        GrpcClientSettings
+          .usingServiceDiscovery("greeter", discovery)
+          .withServicePortName("grpc")
+          .withServiceProtocol("tcp")
+          .withTls(false))
+
+      client.sayHello(HelloRequest("Hello")).futureValue
+
+      val lookups = discovery.lookups.asScala.toList
+      lookups should not be empty
+      all(lookups.map(_.portName)) should be(Some("grpc"))
+      all(lookups.map(_.protocol)) should be(Some("tcp"))
     }
 
     "send requests to a single endpoint that is restarted in the middle" in {
@@ -139,18 +162,25 @@ class NonBalancingIntegrationSpec(backend: String)
       service1.greetings.get + service2.greetings.get should be(2 * requestsPerServer)
       service1.greetings.get should be(requestsPerServer)
       service2.greetings.get should be(requestsPerServer)
+
+      // the first lookup may be answered from a discovery cache, the ones made after the
+      // connection was lost ask for a fresh resolution
+      val lookups = discovery.lookups.asScala.toList
+      lookups.head.discardCache should be(false)
+      lookups.tail should not be empty
+      all(lookups.tail.map(_.discardCache)) should be(true)
     }
 
-    "select the right endpoint among invalid ones" in {
+    "select the reachable endpoint among unreachable ones" in {
       val service = new CountingGreeterServiceImpl()
       val server = Http().newServerAt("127.0.0.1", 0).bind(GreeterServiceHandler(service)).futureValue
 
       val discovery =
         new MutableServiceDiscovery(
           List(
-            new InetSocketAddress("example.invalid", 80),
+            unreachableEndpoint,
             server.localAddress,
-            new InetSocketAddress("example.invalid", 80)))
+            unreachableEndpoint))
       val client = GreeterServiceClient(GrpcClientSettings.usingServiceDiscovery("greeter", discovery).withTls(false))
 
       for (i <- 1 to 100) {
@@ -161,14 +191,14 @@ class NonBalancingIntegrationSpec(backend: String)
       service.greetings.get should be(100)
     }
 
-    "eventually fail when no valid endpoints are provided" in {
+    "eventually fail when no reachable endpoints are provided" in {
       // https://github.com/akka/akka-grpc/issues/1246
       if (backend == "pekko-http")
-        cancel("The Pekko HTTP backend doesn't fail when the persistent connection fails")
+        pending
 
       val discovery =
         new MutableServiceDiscovery(
-          List(new InetSocketAddress("example.invalid", 80), new InetSocketAddress("example.invalid", 80)))
+          List(unreachableEndpoint, unreachableEndpoint))
       val client = GreeterServiceClient(
         GrpcClientSettings
           .usingServiceDiscovery("greeter", discovery)
@@ -181,18 +211,14 @@ class NonBalancingIntegrationSpec(backend: String)
       failure.getStatus.getCode should (equal(Code.UNKNOWN).or(equal(Code.UNAVAILABLE)))
     }
 
-    "not fail when no valid endpoints are provided but no limit on attempts is set" in {
+    "not fail when no reachable endpoints are provided but no limit on attempts is set" in {
       val discovery =
         new MutableServiceDiscovery(
-          List(new InetSocketAddress("example.invalid", 80), new InetSocketAddress("example.invalid", 80)))
+          List(unreachableEndpoint, unreachableEndpoint))
       val client = GreeterServiceClient(GrpcClientSettings.usingServiceDiscovery("greeter", discovery).withTls(false))
 
-      try {
-        client.closed.failed.futureValue
-        // Yes, we actually expect the future to timeout!
-        fail("The `client.closed`future should not have completed. A Timeout was expected instead.")
-      } catch {
-        case _: TestFailedException => // that's what we're hoping for.
+      intercept[java.util.concurrent.TimeoutException] {
+        Await.ready(client.closed, 10.seconds)
       }
     }
 

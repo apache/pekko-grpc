@@ -1,6 +1,18 @@
+<!--
+  Licensed to the Apache Software Foundation (ASF) under one or more
+  license agreements; and to You under the Apache License, version 2.0:
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+  This file is part of the Apache Pekko project, which was derived from Akka.
+-->
+
 # sbt
 
 To get started with Pekko gRPC read the @ref[client](../client/index.md) or @ref[server](../server/index.md) introductions.
+
+The sbt plugin supports sbt 1.x and sbt 2.x. Since Pekko gRPC 2.1.0, sbt 2.x builds need sbt 2.1.0 or later
+because the plugin, like the sbt-protoc version it depends on, is built with Scala 3.9.
 
 ## Configuring what to generate
 
@@ -119,9 +131,9 @@ as an external protobuf source, add it like:
 libraryDependencies += "com.example" %% "my-grpc-service" % "1.0.0" % "protobuf"
 ```
 
-## JDK 8 support
+## JDK support
 
-If you want to use TLS-based negotiation on JDK 8, Pekko gRPC requires JDK 8 update 252 or later. JVM support for ALPN has been backported to JDK 8u252 which is now widely available. Support for using the Jetty ALPN agent has been dropped in Pekko HTTP, and therefore is not supported by Pekko gRPC.
+Pekko gRPC requires JDK 17 or later. ALPN support is built into the supported JDKs; no external ALPN agent is required.
 
 ## Starting your Pekko gRPC server from sbt
 

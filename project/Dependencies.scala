@@ -19,12 +19,20 @@ object Dependencies {
     // Update the .github workflows when these scala versions change
     val scala212 = "2.12.21"
     val scala213 = "2.13.18"
-    val scala3 = "3.3.8"
-    val scala3_8 = "3.8.4"
+    val scala3 = "3.3.9"
+    val scala3Next = "3.9.0"
+    // The Scala 3 version used to build the sbt 2.x plugin. It must not be newer than the
+    // Scala version sbt 2.x itself is built with (sbt 2.1.x uses 3.9.0), otherwise sbt cannot
+    // read the plugin's TASTy files and loading a build that uses the plugin fails with
+    // "Forward incompatible TASTy file". Keep in sync with sbt 2.x, not with scala3Next.
+    // It must also not be older than the Scala version sbt-protoc's sbt 2.x artifact is built
+    // with (sbt-protoc 1.1.0 is built with 3.9.0 for sbt 2.1.0).
+    val scala3ForSbtPlugin = "3.9.0"
 
     // the order in the list is important because the head will be considered the default.
     val CrossScalaForLib = Seq(scala213, scala3)
-    val CrossScalaForPlugin = Seq(scala212, scala3_8)
+    val CrossScalaForPlugin = Seq(scala212, scala3)
+    val CrossScalaForSbtPlugin = Seq(scala212, scala3ForSbtPlugin)
     val CrossScalaAll = Seq(scala212, scala213, scala3)
 
     // We don't force Pekko updates because downstream projects can upgrade
@@ -35,22 +43,28 @@ object Dependencies {
     val pekkoHttp = PekkoHttpDependency.version
     val pekkoHttpBinary = pekkoHttp.take(3)
 
-    val grpc = "1.82.1" // checked synced by VersionSyncCheckPlugin
+    val grpc = "1.86.0" // checked synced by VersionSyncCheckPlugin
     // Even referenced explicitly in the sbt-plugin's sbt-tests
     // If changing this, remember to update protoc plugin version to align in
     // maven-plugin/src/main/maven/plugin.xml and org.apache.pekko.grpc.sbt.PekkoGrpcPlugin
-    val googleProtoc = "4.35.1" // checked synced by VersionSyncCheckPlugin
-    val googleProtobufJava = "4.35.1"
+    val googleProtoc = "4.36.2" // checked synced by VersionSyncCheckPlugin
+    val googleProtobufJava = "4.37.1"
 
     val scalaTest = "3.2.20"
 
-    val maven = "3.9.16"
+    val maven = "3.10.3"
+
+    // for the ML-KEM key exchange examples, which run as tests
+    val bouncyCastle = "1.87"
+    val conscrypt = "2.10.0"
   }
 
   object Compile {
     val scalapbCompilerPlugin = "com.thesamet.scalapb" %% "compilerplugin" % scalapb.compiler.Version.scalapbVersion
     val scalapbRuntime = ("com.thesamet.scalapb" %% "scalapb-runtime" % scalapb.compiler.Version.scalapbVersion)
       .exclude("io.grpc", "grpc-netty")
+    val scalapbRuntimeProtobuf = "com.thesamet.scalapb" %% "scalapb-runtime" % scalapb.compiler.Version.scalapbVersion %
+      "protobuf"
 
     val grpcCore = "io.grpc" % "grpc-core" % Versions.grpc
     val grpcProtobuf = "io.grpc" % "grpc-protobuf" % Versions.grpc
@@ -64,7 +78,7 @@ object Dependencies {
       .exclude("io.grpc", "grpc-xds")
       .exclude("io.opentelemetry", "opentelemetry-exporter-prometheus")
 
-    val slf4jApi = "org.slf4j" % "slf4j-api" % "2.0.18"
+    val slf4jApi = "org.slf4j" % "slf4j-api" % "2.0.20"
     val mavenPluginApi = "org.apache.maven" % "maven-plugin-api" % Versions.maven
     val mavenCore = "org.apache.maven" % "maven-core" % Versions.maven
     val protocJar = "io.github.blackrock" % "protoc-jar" % "3.0.0"
@@ -76,6 +90,12 @@ object Dependencies {
     final val Test = sbt.Test
     val scalaTest = "org.scalatest" %% "scalatest" % Versions.scalaTest % Test
     val scalaTestPlusJunit = "org.scalatestplus" %% "junit-4-13" % (Versions.scalaTest + ".0") % Test
+
+    // for the ML-KEM key exchange examples, which run as tests
+    val bcprov = "org.bouncycastle" % "bcprov-jdk18on" % Versions.bouncyCastle % Test
+    val bctls = "org.bouncycastle" % "bctls-jdk18on" % Versions.bouncyCastle % Test
+    val bcpkix = "org.bouncycastle" % "bcpkix-jdk18on" % Versions.bouncyCastle % Test
+    val conscrypt = "org.conscrypt" % "conscrypt-openjdk-uber" % Versions.conscrypt % Test
   }
 
   // JUnit Jupiter dependencies - versions derived from the sbt-jupiter-interface plugin settings
@@ -88,7 +108,7 @@ object Dependencies {
   }
 
   object Runtime {
-    val logback = "ch.qos.logback" % "logback-classic" % "1.5.37" % "runtime"
+    val logback = "ch.qos.logback" % "logback-classic" % "1.6.10" % "runtime"
   }
 
   object Protobuf {
@@ -98,7 +118,7 @@ object Dependencies {
 
   object Plugins {
     val sbtProtoc = "com.thesamet" % "sbt-protoc" % BuildInfo.sbtProtocVersion
-    val sbt2Compat = "com.github.sbt" % "sbt2-compat" % "0.1.0"
+    val sbt2Compat = "com.github.sbt" % "sbt2-compat" % "0.2.0"
   }
 
   private lazy val l = libraryDependencies
@@ -108,6 +128,10 @@ object Dependencies {
     Protobuf.protobufJava, // or else scalapb pulls older version in transitively
     Compile.grpcProtobuf,
     Test.scalaTest)
+
+  lazy val scalapbProtocPlugin = l ++= Seq(
+    Compile.scalapbCompilerPlugin,
+    Protobuf.protobufJava) // or else scalapb pulls older version in transitively
 
   lazy val runtime = l ++= Seq(
     Compile.scalapbRuntime,
@@ -135,6 +159,9 @@ object Dependencies {
   lazy val interopTests = l ++= Seq(
     Compile.grpcInteropTesting,
     Compile.grpcInteropTesting % "protobuf", // gets the proto files for interop tests
+    // grpc drags in an older protobuf-java; make sure the google/protobuf/*.proto we compile
+    // against match the protobuf-java we run against
+    Protobuf.googleCommonProtos,
     Runtime.logback,
     Test.scalaTest.withConfigurations(Some("compile"))) ++ Def.setting {
     Seq(
@@ -150,5 +177,15 @@ object Dependencies {
     Runtime.logback,
     Test.scalaTest,
     Test.scalaTestPlusJunit,
+    Test.bcprov,
+    Test.bctls,
+    Test.bcpkix,
+    Test.conscrypt,
     Protobuf.googleCommonProtos) ++ junitJupiterTestDeps.value
+
+  lazy val benchmarks = l ++= Seq(
+    Compile.scalapbRuntime,
+    Compile.scalapbRuntimeProtobuf,
+    Protobuf.protobufJava
+  )
 }

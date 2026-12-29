@@ -1,3 +1,12 @@
+<!--
+  Licensed to the Apache Software Foundation (ASF) under one or more
+  license agreements; and to You under the Apache License, version 2.0:
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+  This file is part of the Apache Pekko project, which was derived from Akka.
+-->
+
 # Details
 
 ## Client Lifecycle
@@ -34,6 +43,15 @@ connection has been closed or shutdown due to errors, respectively. When you are
 you should call `close` on the channel, rather than the individual clients. Calling `close` on a generated client 
 that was created with a shared channel will throw a @apidoc[GrpcClientCloseException].
 
+## Rediscovery after a lost connection
+
+The service is looked up through @extref[Pekko Discovery](pekko:discovery/index.html) when the client
+first connects, and again each time it has to replace a connection that failed or was closed. Since 2.1.0,
+those later lookups ask the discovery method to bypass its cache (`Lookup.withDiscardCache`), as a cached
+answer may be what led to the lost connection. DNS discovery honours this and queries the DNS server again
+instead of answering from its cache until the records expire; other discovery methods may ignore it.
+Expect a DNS query for every reconnect attempt where earlier versions served cached records.
+
 ## Load balancing
 
 When multiple endpoints are discovered for a gRPC client, currently one is
@@ -64,6 +82,11 @@ Default request metadata, for example for authentication, can be provided throug
 In some cases you will want to provide specific metadata to a single request, this can be done through the "lifted"
 client API, each method of the service has an empty parameter list version (`.sayHello()`) on the client returning a @apidoc[SingleResponseRequestBuilder] or @apidoc[StreamResponseRequestBuilder].
 
+@scala[An RPC named `Close` normally generates `closeMethod`, leaving `close()` available to close the client.
+If the service also declares `CloseMethod`, use ``client.`closeMethod-rpc-Close`()`` and ``client.`closeMethod-rpc-CloseMethod`()`` for the two request builders.
+Methods that take a request keep the overloaded name `closeMethod` when their parameter types differ after JVM erasure; otherwise they use the same aliases as the builders.
+When an added RPC makes a signature ambiguous, update calls to that signature after regenerating the code. Adding `CloseMethod2` does not change either alias. The RPC names on the wire are unchanged.]
+
 After adding the required metadata the request is done by calling `invoke` with the request parameters.
 
 Notice: method `addHeader` return a new object, you should use it like `String` or use it in the chain structure.
@@ -73,6 +96,22 @@ Scala
 
 Java
 :  @@snip [GreeterClient.java](/plugin-tester-java/src/main/java/example/myapp/helloworld/LiftedGreeterClient.java) { #with-metadata }
+
+## Deadlines
+
+A default deadline for every call can be set with `withDeadline` on the @apidoc[GrpcClientSettings]
+(or the `deadline` setting in the client configuration).
+
+A deadline for a single call can be set with `setDeadline` on the request builder of the "lifted" client API.
+It replaces the deadline of the client settings for that call, and is counted from when the call is invoked.
+A call that does not complete in time fails with a `StatusRuntimeException` with status `DEADLINE_EXCEEDED`.
+`Duration.Inf` (Scala) or `null` (Java) means no deadline for the call.
+
+Scala
+:  @@snip [PerCallDeadlineSpec.scala](/interop-tests/src/test/scala/org/apache/pekko/grpc/scaladsl/PerCallDeadlineSpec.scala) { #per-call-deadline }
+
+Java
+:  @@snip [PerCallDeadlineTest.java](/interop-tests/src/test/java/example/myapp/helloworld/grpc/PerCallDeadlineTest.java) { #per-call-deadline }
 
 ## Rich error model
 

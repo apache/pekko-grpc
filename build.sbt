@@ -21,8 +21,8 @@ import sbt.Keys.scalaVersion
 sourceDistName := "apache-pekko-grpc"
 sourceDistIncubating := false
 ThisBuild / versionScheme := Some(VersionScheme.SemVerSpec)
-ThisBuild / JupiterKeys.junitJupiterVersion := "6.1.1"
-ThisBuild / JupiterKeys.junitPlatformVersion := "6.1.1"
+ThisBuild / JupiterKeys.junitJupiterVersion := "6.1.3"
+ThisBuild / JupiterKeys.junitPlatformVersion := "6.1.3"
 
 commands := commands.value.filterNot { command =>
   command.nameOption.exists { name =>
@@ -46,9 +46,16 @@ lazy val mkBatAssemblyTask = taskKey[File]("Create a Windows bat assembly")
 (ThisBuild / dynverSeparator) := "-"
 
 ThisBuild / javafmtFormatterCompatibleJavaVersion := 17
+ThisBuild / javafmtSortImports := false
+
+addCommandAlias("sortImports", ";scalafixEnable; scalafixAll OrganizeImports; scalafmtAll")
 
 addCommandAlias("checkCodeStyle", "scalafmtCheckAll; scalafmtSbtCheck; javafmtCheckAll; +headerCheckAll")
 addCommandAlias("applyCodeStyle", "+headerCreateAll; scalafmtAll; scalafmtSbt; javafmtAll")
+addCommandAlias(
+  "checkAssemblyLicenses",
+  "codegen/assemblyLicenseCheck; codegen/assemblyMetaInfCheck; " +
+  "scalapb-protoc-plugin/assemblyLicenseCheck; scalapb-protoc-plugin/assemblyMetaInfCheck")
 
 val pekkoGrpcCodegenId = s"$pekkoPrefix-codegen"
 lazy val codegen = Project(id = "codegen", base = file("codegen"))
@@ -58,12 +65,14 @@ lazy val codegen = Project(id = "codegen", base = file("codegen"))
   .settings(Dependencies.codegen)
   .settings(resolvers += Resolver.sbtPluginRepo("releases"))
   .settings(MetaInfLicenseNoticeCopy.assemblySettings)
+  .settings(AssemblyLicenseCheck.settings)
   .settings(
     name := s"$pekkoPrefix-codegen",
     mkBatAssemblyTask := {
       val file = assembly.value
       Assemblies.mkBatAssembly(file)
     },
+    AssemblyLicenseCheck.assemblyMetaInfArchives += mkBatAssemblyTask.value,
     buildInfoKeys ++= Seq[BuildInfoKey](organization, name, version, scalaVersion, sbtVersion),
     buildInfoKeys += "runtimeArtifactName" -> pekkoGrpcRuntimeName,
     buildInfoKeys += "pekkoVersion" -> Dependencies.Versions.pekko,
@@ -80,7 +89,9 @@ lazy val codegen = Project(id = "codegen", base = file("codegen"))
     (assembly / assemblyOption) := (assembly / assemblyOption).value.withPrependShellScript(
       Some(sbtassembly.AssemblyPlugin.defaultUniversalScript(shebang = true))),
     (assembly / assemblyMergeStrategy) := {
-      case PathList("META-INF", "LICENSE")                          => MergeStrategy.discard
+      // our own META-INF/LICENSE and META-INF/NOTICE cover the bundled 3rd party classes,
+      // so they win over the ones the dependencies bring in
+      case PathList("META-INF", "LICENSE" | "NOTICE")               => MergeStrategy.preferProject
       case PathList("META-INF", "MANIFEST.MF")                      => MergeStrategy.discard
       case PathList("META-INF", "versions", _, "module-info.class") => MergeStrategy.discard
       case "LICENSE" | "LICENSE.txt" | "NOTICE"                     => MergeStrategy.discard
@@ -91,7 +102,8 @@ lazy val codegen = Project(id = "codegen", base = file("codegen"))
   .settings(addArtifact(Compile / assembly / artifact, assembly))
   .settings(addArtifact(sbt.Artifact(pekkoGrpcCodegenId, "bat", "bat", "bat"), mkBatAssemblyTask))
 
-val mimaCompareVersion = "1.0.2"
+// MiMa filters for changes made after 2.0.0 go in src/main/mima-filters/2.1.x.backwards.excludes (or a later 2.x directory)
+val mimaCompareVersion = "2.0.0"
 
 lazy val runtime = Project(id = "runtime", base = file("runtime"))
   .addPekkoModuleDependency("pekko-stream", "", PekkoCoreDependency.default)
@@ -116,7 +128,12 @@ lazy val runtime = Project(id = "runtime", base = file("runtime"))
     ReflectiveCodeGen.generatedLanguages := Seq("Scala"),
     ReflectiveCodeGen.extraGenerators := Seq("ScalaMarshallersCodeGenerator"),
     PB.protocVersion := Dependencies.Versions.googleProtoc,
-    Test / PB.targets += (scalapb.gen() -> (Test / sourceManaged).value))
+    Test / PB.targets += {
+      val scalapbGenerator =
+        if (scalaBinaryVersion.value == "3") scalapb.gen(scalapb.GeneratorOption.Scala3Sources)
+        else scalapb.gen()
+      scalapbGenerator -> (Test / sourceManaged).value
+    })
   .enablePlugins(org.apache.pekko.grpc.build.ReflectiveCodeGen)
   .enablePlugins(ReproducibleBuildsPlugin)
 
@@ -125,15 +142,15 @@ val pekkoGrpcProtocPluginId = s"$pekkoPrefix-scalapb-protoc-plugin"
 lazy val scalapbProtocPlugin = Project(id = "scalapb-protoc-plugin", base = file("scalapb-protoc-plugin"))
   .disablePlugins(MimaPlugin)
   .settings(MetaInfLicenseNoticeCopy.assemblySettings)
+  .settings(AssemblyLicenseCheck.settings)
+  .settings(Dependencies.scalapbProtocPlugin)
   .settings(
     name := s"$pekkoPrefix-scalapb-protoc-plugin",
-    libraryDependencies += {
-      Dependencies.Compile.scalapbCompilerPlugin
-    },
     mkBatAssemblyTask := {
       val file = assembly.value
       Assemblies.mkBatAssembly(file)
     },
+    AssemblyLicenseCheck.assemblyMetaInfArchives += mkBatAssemblyTask.value,
     (Compile / assembly / artifact) := {
       val art = (Compile / assembly / artifact).value
       art.withClassifier(Some("assembly"))
@@ -142,6 +159,9 @@ lazy val scalapbProtocPlugin = Project(id = "scalapb-protoc-plugin", base = file
     (assembly / assemblyOption) := (assembly / assemblyOption).value.withPrependShellScript(
       Some(sbtassembly.AssemblyPlugin.defaultUniversalScript(shebang = true))),
     (assembly / assemblyMergeStrategy) := {
+      // our own META-INF/LICENSE and META-INF/NOTICE cover the bundled 3rd party classes,
+      // so they win over the ones the dependencies bring in
+      case PathList("META-INF", "LICENSE" | "NOTICE")               => MergeStrategy.preferProject
       case PathList("META-INF", "MANIFEST.MF")                      => MergeStrategy.discard
       case PathList("META-INF", "versions", _, "module-info.class") => MergeStrategy.discard
       case "LICENSE" | "LICENSE.txt" | "NOTICE"                     => MergeStrategy.discard
@@ -162,6 +182,7 @@ lazy val mavenPlugin = Project(id = "maven-plugin", base = file("maven-plugin"))
   .settings(
     name := s"$pekkoPrefix-maven-plugin",
     crossPaths := false,
+    crossTarget := target.value / s"scala-${scalaVersion.value}",
     crossScalaVersions := Dependencies.Versions.CrossScalaForPlugin,
     scalaVersion := Dependencies.Versions.CrossScalaForPlugin.head)
   .dependsOn(codegen)
@@ -173,15 +194,22 @@ lazy val sbtPlugin = Project(id = "sbt-plugin", base = file("sbt-plugin"))
   .settings(Dependencies.sbtPlugin)
   .settings(
     name := s"$pekkoPrefix-sbt-plugin",
+    sbt.Keys.sbtPlugin :=
+      Dependencies.Versions.CrossScalaForSbtPlugin.contains(scalaVersion.value),
     pluginCrossBuild / sbtVersion := {
-      scalaBinaryVersion.value match {
-        case "2.12" => "1.12.13"
-        case _      => "2.0.0"
+      if (!Dependencies.Versions.CrossScalaForSbtPlugin.contains(scalaVersion.value)) "1.12.15"
+      else {
+        scalaBinaryVersion.value match {
+          case "2.12" => "1.12.15"
+          case _      => "2.1.1"
+        }
       }
     },
     /** And for scripted tests: */
     scriptedSbt := (pluginCrossBuild / sbtVersion).value,
     scriptedLaunchOpts += ("-Dproject.version=" + version.value),
+    scriptedLaunchOpts += ("-Dpekko.grpc.scala3.next.version=" + Dependencies.Versions.scala3Next),
+    scriptedLaunchOpts += ("-Dgoogle.protobuf.version=" + Dependencies.Versions.googleProtobufJava),
     scriptedLaunchOpts ++= sys.props.collect { case (k @ "sbt.ivy.home", v) => s"-D$k=$v" }.toSeq,
     scriptedDependencies := {
       val p1 = publishLocal.value
@@ -195,10 +223,25 @@ lazy val sbtPlugin = Project(id = "sbt-plugin", base = file("sbt-plugin"))
         case "2.12" => Seq("-Xsource:3")
         case _      => Seq.empty
       }
+    },
+    libraryDependencies := {
+      val dependencies = libraryDependencies.value
+      if (Dependencies.Versions.CrossScalaForSbtPlugin.contains(scalaVersion.value)) dependencies
+      else Seq.empty
+    },
+    Compile / sources := {
+      val sources0 = (Compile / sources).value
+      if (Dependencies.Versions.CrossScalaForSbtPlugin.contains(scalaVersion.value)) sources0
+      else Seq.empty
+    },
+    Test / sources := {
+      val sources0 = (Test / sources).value
+      if (Dependencies.Versions.CrossScalaForSbtPlugin.contains(scalaVersion.value)) sources0
+      else Seq.empty
     })
   .settings(
-    crossScalaVersions := Dependencies.Versions.CrossScalaForPlugin,
-    scalaVersion := Dependencies.Versions.CrossScalaForPlugin.head)
+    crossScalaVersions := Dependencies.Versions.CrossScalaForSbtPlugin,
+    scalaVersion := Dependencies.Versions.CrossScalaForSbtPlugin.head)
   .dependsOn(codegen)
 
 lazy val interopTests = Project(id = "interop-tests", base = file("interop-tests"))
@@ -214,14 +257,16 @@ lazy val interopTests = Project(id = "interop-tests", base = file("interop-tests
   .pluginTestingSettings
   .settings(
     name := s"$pekkoPrefix-interop-tests",
-    javafmtSortImports := false,
     // All io.grpc servers want to bind to port :8080
     parallelExecution := false,
     ReflectiveCodeGen.generatedLanguages := Seq("Scala", "Java"),
     ReflectiveCodeGen.extraGenerators := Seq("ScalaMarshallersCodeGenerator"),
     ReflectiveCodeGen.codeGeneratorSettings ++= Seq("server_power_apis"),
-    // grpc 1.54.2 brings in extra unnecessary proto files that cause build issues
-    PB.generate / excludeFilter := new SimpleFileFilter(f => f.getAbsolutePath().contains("envoy")),
+    // grpc brings in extra unnecessary proto files that cause build issues or generated-code warnings
+    PB.generate / excludeFilter := new SimpleFileFilter(f => {
+      val path = f.getAbsolutePath.replace('\\', '/')
+      path.contains("envoy") || path.contains("grpc/reflection/v1alpha")
+    }),
     PB.protocVersion := Dependencies.Versions.googleProtoc,
     // We need to be able to publish locally in order for sbt interopt tests to work
     // however this sbt project should not be published to an actual repository
@@ -254,13 +299,21 @@ lazy val interopTests = Project(id = "interop-tests", base = file("interop-tests
 
 lazy val benchmarks = Project(id = "benchmarks", base = file("benchmarks"))
   .dependsOn(runtime)
-  .dependsOn(pluginTesterScala)
+  .enablePlugins(ReflectiveCodeGen)
   .enablePlugins(JmhPlugin)
   .disablePlugins(MimaPlugin)
+  .settings(Dependencies.benchmarks)
   .settings(
     name := s"$pekkoPrefix-benchmarks",
     crossScalaVersions := Dependencies.Versions.CrossScalaForLib,
-    scalaVersion := Dependencies.Versions.CrossScalaForLib.head)
+    scalaVersion := Dependencies.Versions.CrossScalaForLib.head,
+    ReflectiveCodeGen.generatedLanguages := Seq("Scala", "Java"),
+    ReflectiveCodeGen.codeGeneratorSettings ++= Seq("flat_package", "server_power_apis"),
+    PB.generate / excludeFilter := new SimpleFileFilter(f => {
+      f.getAbsolutePath.contains("envoy") || f.getAbsolutePath.contains("google/protobuf")
+    }),
+    PB.protocVersion := Dependencies.Versions.googleProtoc
+  )
   .enablePlugins(NoPublish)
 
 lazy val docs = Project(id = "docs", base = file("docs"))
@@ -286,6 +339,8 @@ lazy val docs = Project(id = "docs", base = file("docs"))
       "pekko.version" -> Dependencies.Versions.pekko,
       "pekko-http.version" -> Dependencies.Versions.pekkoHttp,
       "grpc.version" -> Dependencies.Versions.grpc,
+      "bouncycastle.version" -> Dependencies.Versions.bouncyCastle,
+      "conscrypt.version" -> Dependencies.Versions.conscrypt,
       "project.url" -> "https://pekko.apache.org/docs/pekko-grpc/current/",
       "canonical.base_url" -> "https://pekko.apache.org/docs/pekko-grpc/current",
       "scaladoc.scala.base_url" -> "https://www.scala-lang.org/api/current/",
@@ -349,7 +404,6 @@ lazy val pluginTesterJava = Project(id = "plugin-tester-java", base = file("plug
   .settings(Dependencies.pluginTester)
   .settings(
     name := s"$pekkoPrefix-plugin-tester-java",
-    javafmtSortImports := false,
     fork := true,
     PB.protocVersion := Dependencies.Versions.googleProtoc,
     ReflectiveCodeGen.generatedLanguages := Seq("Java"),

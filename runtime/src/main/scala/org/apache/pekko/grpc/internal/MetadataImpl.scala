@@ -17,18 +17,18 @@ import java.util.{ List => jList, Locale, Map => jMap, Optional }
 
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
-import scala.collection.immutable
 
-import org.apache.pekko
-import pekko.annotation.InternalApi
-import pekko.http.scaladsl.model.HttpHeader
-import pekko.japi.Pair
-import pekko.util.ByteString
-import pekko.grpc.javadsl
-import pekko.grpc.scaladsl.{ BytesEntry, Metadata, MetadataEntry, MetadataStatus, StringEntry }
 import com.google.protobuf.any
 import com.google.rpc.Status
 import scalapb.{ GeneratedMessage, GeneratedMessageCompanion }
+
+import org.apache.pekko
+import pekko.annotation.InternalApi
+import pekko.grpc.javadsl
+import pekko.grpc.scaladsl.{ BytesEntry, Metadata, MetadataEntry, MetadataStatus, StringEntry }
+import pekko.http.scaladsl.model.HttpHeader
+import pekko.japi.Pair
+import pekko.util.ByteString
 
 @InternalApi private[pekko] object MetadataImpl {
   val BINARY_SUFFIX: String = io.grpc.Metadata.BINARY_HEADER_SUFFIX
@@ -85,24 +85,29 @@ import scalapb.{ GeneratedMessage, GeneratedMessageCompanion }
 
 /**
  * This class wraps a mutable Metadata from io.grpc with the Scala Metadata interface.
- * @param delegate The underlying mutable metadata.
+ * @param delegate The underlying mutable metadata, or null for empty metadata
+ *                 (e.g. the trailers of a `StatusRuntimeException` created without any).
  */
 @InternalApi
 class GrpcMetadataImpl(delegate: io.grpc.Metadata) extends Metadata {
-  private lazy val map = delegate.keys.iterator.asScala.map(key => key -> getEntries(key)).toMap
+  private lazy val map: Map[String, List[MetadataEntry]] =
+    if (delegate == null) Map.empty
+    else delegate.keys.iterator.asScala.map(key => key -> getEntries(key)).toMap
 
   override def getText(key: String): Option[String] =
-    Option(delegate.get(textKey(key)))
+    if (delegate == null) None
+    else Option(delegate.get(textKey(key)))
 
   override def getBinary(key: String): Option[ByteString] =
-    Option(delegate.get(binaryKey(key))).map(ByteString.fromArray)
+    if (delegate == null) None
+    else Option(delegate.get(binaryKey(key))).map(ByteString.fromArray)
 
   override def asMap: Map[String, List[MetadataEntry]] =
     map
 
-  override def asList: List[(String, MetadataEntry)] = {
-    delegate.keys.iterator.asScala.flatMap(key => getEntries(key).map(entry => (key, entry))).toList
-  }
+  override def asList: List[(String, MetadataEntry)] =
+    if (delegate == null) Nil
+    else delegate.keys.iterator.asScala.flatMap(key => getEntries(key).map(entry => (key, entry))).toList
 
   override def toString: String =
     MetadataImpl.niceStringRep(map)
@@ -152,7 +157,7 @@ class EntryMetadataImpl(entries: List[(String, MetadataEntry)] = Nil) extends Me
  * @param headers The list of HTTP response headers.
  */
 @InternalApi
-class HeaderMetadataImpl(headers: immutable.Seq[HttpHeader] = immutable.Seq.empty) extends Metadata {
+class HeaderMetadataImpl(headers: Seq[HttpHeader] = Seq.empty) extends Metadata {
   private lazy val map: Map[String, List[MetadataEntry]] =
     MetadataImpl.toMap(asList)
 
@@ -240,7 +245,7 @@ class JavaMetadataImpl(val delegate: Metadata) extends javadsl.Metadata with jav
 class RichGrpcMetadataImpl(delegate: io.grpc.Status, meta: io.grpc.Metadata)
     extends GrpcMetadataImpl(meta)
     with MetadataStatus {
-  override val raw: Option[io.grpc.Metadata] = Some(meta)
+  override val raw: Option[io.grpc.Metadata] = Option(meta)
   override lazy val status: com.google.rpc.Status =
     io.grpc.protobuf.StatusProto.fromStatusAndTrailers(delegate, meta)
 

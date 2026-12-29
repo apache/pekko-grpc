@@ -15,13 +15,13 @@ package org.apache.pekko.grpc.javadsl
 
 import java.util.concurrent.{ CompletableFuture, CompletionStage }
 
+import scala.annotation.varargs
+
 import org.apache.pekko
 import pekko.annotation.ApiMayChange
 import pekko.annotation.InternalApi
 import pekko.http.javadsl.model.{ HttpRequest, HttpResponse, StatusCodes }
 import pekko.japi.function.{ Function => JFunction }
-
-import scala.annotation.varargs
 
 @ApiMayChange
 object ServiceHandler {
@@ -46,7 +46,14 @@ object ServiceHandler {
   @varargs
   def concatOrNotFound(handlers: JFunction[HttpRequest, CompletionStage[HttpResponse]]*)
       : JFunction[HttpRequest, CompletionStage[HttpResponse]] =
-    handler(handlers: _*)
+    handler(handlers *)
+
+  /**
+   * This is an alias for handler.
+   */
+  def concatOrNotFound(handlers: java.lang.Iterable[JFunction[HttpRequest, CompletionStage[HttpResponse]]])
+      : JFunction[HttpRequest, CompletionStage[HttpResponse]] =
+    handler(handlers)
 
   /**
    * Creates a `HttpRequest` to `HttpResponse` handler for gRPC services that can be used in
@@ -56,8 +63,19 @@ object ServiceHandler {
   @varargs
   def handler(handlers: JFunction[HttpRequest, CompletionStage[HttpResponse]]*)
       : JFunction[HttpRequest, CompletionStage[HttpResponse]] = {
-    val servicesHandler = concat(handlers: _*)
+    val servicesHandler = concat(handlers *)
     (req: HttpRequest) => servicesHandler(req)
+  }
+
+  /**
+   * Creates a `HttpRequest` to `HttpResponse` handler for gRPC services that can be used in
+   * for example `Http().bindAndHandleAsync` for the generated partial function handlers:
+   *  - If the request is not handled by one of the provided handlers, a _404: Not Found_ response is produced.
+   */
+  def handler(handlers: java.lang.Iterable[JFunction[HttpRequest, CompletionStage[HttpResponse]]])
+      : JFunction[HttpRequest, CompletionStage[HttpResponse]] = {
+    import scala.jdk.CollectionConverters._
+    handler(handlers.asScala.toList *)
   }
 
   private[javadsl] def concat(handlers: JFunction[HttpRequest, CompletionStage[HttpResponse]]*)

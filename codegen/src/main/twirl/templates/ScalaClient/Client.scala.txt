@@ -83,21 +83,21 @@ object @{service.name}Client {
     @for(method <- service.methods) {
     /**
      * Lower level "lifted" version of the method, giving access to request metadata etc.
-     * prefer @{method.nameSafe}(@method.parameterType) if possible.
+     * prefer @{service.requestMethodName(method)}(@method.parameterType) if possible.
      */
     @if(method.methodType == org.apache.pekko.grpc.gen.Unary || method.methodType == org.apache.pekko.grpc.gen.ClientStreaming) {
-    override def @{method.nameSafe}(): SingleResponseRequestBuilder[@method.parameterType, @method.outputTypeUnboxed] =
+    override def @{service.liftedMethodName(method)}(): SingleResponseRequestBuilder[@method.parameterType, @method.outputTypeUnboxed] =
       @{method.name}RequestBuilder(channel.internalChannel)
     } else {
-    override def @{method.nameSafe}(): StreamResponseRequestBuilder[@method.parameterType, @method.outputTypeUnboxed] =
+    override def @{service.liftedMethodName(method)}(): StreamResponseRequestBuilder[@method.parameterType, @method.outputTypeUnboxed] =
       @{method.name}RequestBuilder(channel.internalChannel)
     }
 
     /**
-     * For access to method metadata use the parameterless version of @{method.nameSafe}
+     * For access to method metadata use @{if(service.requestMethodName(method) == service.liftedMethodName(method)) s"the parameterless version of ${service.requestMethodName(method)}" else s"${service.liftedMethodName(method)}()"}
      */
-    def @{method.nameSafe}(in: @method.parameterType): @method.returnType =
-      @{method.nameSafe}().invoke(in)
+    def @{service.requestMethodName(method)}(in: @method.parameterType): @method.returnType =
+      @{service.liftedMethodName(method)}().invoke(in)
     }
 
     override def close(): scala.concurrent.Future[pekko.Done] =
@@ -113,12 +113,12 @@ trait @{service.name}ClientPowerApi {
   @for(method <- service.methods) {
   /**
    * Lower level "lifted" version of the method, giving access to request metadata etc.
-   * prefer @{method.nameSafe}(@method.parameterType) if possible.
+   * prefer @{service.requestMethodName(method)}(@method.parameterType) if possible.
    */
   @if(method.methodType == org.apache.pekko.grpc.gen.Unary || method.methodType == org.apache.pekko.grpc.gen.ClientStreaming) {
-  def @{method.nameSafe}(): SingleResponseRequestBuilder[@method.parameterType, @method.outputTypeUnboxed] = ???
+  def @{service.liftedMethodName(method)}(): SingleResponseRequestBuilder[@method.parameterType, @method.outputTypeUnboxed] = ???
   } else {
-  def @{method.nameSafe}(): StreamResponseRequestBuilder[@method.parameterType, @method.outputTypeUnboxed] = ???
+  def @{service.liftedMethodName(method)}(): StreamResponseRequestBuilder[@method.parameterType, @method.outputTypeUnboxed] = ???
   }
   }
 

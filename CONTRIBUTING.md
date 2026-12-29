@@ -110,7 +110,7 @@ indeed break binary compatibility in a problematic way.  Situations when it may 
 
 If it turns out that the change can be safely ignored, please add the filter to a new file in the submodule's `src/main/mima-filters/<last-released-version>.backwards.excludes` directory.
 
-You can run `mimaReportBinaryIssues` on the sbt console to check if you introduced a binary incompatibility or whether an
+You can run `+runtime/mimaReportBinaryIssues` on the sbt console to check if you introduced a binary incompatibility or whether an
 incompatibility has been successfully ignored after adding it to the filter file.
 
 ### Generated code
@@ -231,18 +231,24 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Source style
 
+### Formatter alignment with Pekko core
+
+The build aligns its import-selector layout with Pekko core: one selector per
+line for multiline imports (`binPack.importSelectors = unfold`). Project-specific
+exclusions and dialect overrides remain in `.scalafmt.conf`. Run
+`sbt scalafmtAll scalafmtSbt javafmtAll` to apply formatting and
+`sbt scalafmtCheckAll scalafmtSbtCheck javafmtCheckAll` to check it. Java formatting
+requires JDK 17 and preserves import ordering.
+
 ### Scala style 
 
 Pekko gRPC uses [scalafmt](https://scalameta.org/scalafmt) to enforce some of the code style rules.
 
 ### Java style
 
-Java code is currently not automatically reformatted by sbt (expecting to have a plugin to do this soon).
-Thus we ask Java contributions to follow these simple guidelines:
-
-- 2 spaces
-- `{` on same line as method name
-- in all other aspects, follow the [Oracle Java Style Guide](https://www.oracle.com/technetwork/java/codeconvtoc-136057.html)
+Java code is formatted by sbt-java-formatter. Use JDK 17 and run `sbt javafmtAll`
+to apply formatting, or `sbt javafmtCheckAll` to check it. Import ordering is
+preserved in every project, matching Pekko core.
 
 ### Preferred ways to use timeouts in tests
 
@@ -286,3 +292,21 @@ pekko-grpc currently uses Github Actions for Continuous Integration. See the `Ch
 
 * [Apache Contributor License Agreement](https://www.apache.org/licenses/contributor-agreements.html)
 * [Pekko gRPC Issue Tracker](https://github.com/apache/pekko-grpc/issues)
+
+### Organizing Scala imports
+
+Run `sbt sortImports` to organize Scala imports with Scalafix and then format
+them with Scalafmt. The command enables SemanticDB for the current sbt session;
+it does not change the normal build or require globally enabled compiler plugins.
+Relative Pekko imports are grouped with their fully qualified counterparts.
+Generated sources are not rewritten by Scalafix. When an import depends on an
+object imported earlier in the same block, qualify that object from its package
+(e.g. `pekko.http.scaladsl.model.Uri.Path` rather than `Uri.Path`) so sorting
+does not move it before the prerequisite import. Recompile after organizing.
+
+Run `scripts/check-organize-imports.sh` to verify grouping, unused-import removal,
+and idempotence in an isolated fixture. Set `SCALA_VERSION` to test another
+supported Scala version, or pass an sbt launcher command to the script.
+
+`sortImports` covers the root aggregate. Nested scripted-test builds and
+standalone example builds are separate sbt builds and are not traversed.

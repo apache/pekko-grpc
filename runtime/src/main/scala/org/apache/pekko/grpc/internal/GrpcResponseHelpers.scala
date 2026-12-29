@@ -13,32 +13,23 @@
 
 package org.apache.pekko.grpc.internal
 
+import scala.concurrent.{ ExecutionContext, Future }
+import scala.util.control.NonFatal
+
+import io.grpc.Status
+
 import org.apache.pekko
 import pekko.NotUsed
 import pekko.actor.{ ActorSystem, ClassicActorSystemProvider }
 import pekko.annotation.InternalApi
 import pekko.grpc.GrpcProtocol.{ GrpcProtocolWriter, TrailerFrame }
-import pekko.grpc.scaladsl.{ headers, GrpcExceptionHandler }
-import pekko.grpc.{ ProtobufFrameSerializer, ProtobufSerializer, Trailers }
+import pekko.grpc.scaladsl.{ GrpcExceptionHandler, headers }
+import pekko.grpc.{ ProtobufSerializer, Trailers }
 import pekko.http.scaladsl.model.HttpEntity.ChunkStreamPart
-import pekko.http.scaladsl.model.{
-  AttributeKey,
-  AttributeKeys,
-  HttpEntity,
-  HttpHeader,
-  HttpProtocols,
-  HttpResponse,
-  StatusCodes,
-  Trailer
-}
+import pekko.http.scaladsl.model.headers.{ Trailer => TrailerHeader }
+import pekko.http.scaladsl.model.{ HttpEntity, HttpHeader, HttpResponse, Trailer }
 import pekko.stream.Materializer
 import pekko.stream.scaladsl.Source
-import pekko.util.ByteString
-import io.grpc.Status
-
-import scala.collection.immutable
-import scala.concurrent.{ ExecutionContext, Future }
-import scala.util.control.NonFatal
 
 /**
  * Some helpers for creating HTTP entities for use with gRPC.
@@ -49,9 +40,7 @@ import scala.util.control.NonFatal
 object GrpcResponseHelpers {
   private val TrailerOk = GrpcEntityHelpers.trailer(Status.OK)
   private val TrailerOkAttribute = Trailer(TrailerOk.trailers)
-  private val TrailerOkAttributes =
-    Map.empty[AttributeKey[?], Any].updated(AttributeKeys.trailer, TrailerOkAttribute)
-  private val IdentityResponseHeaders: immutable.Seq[HttpHeader] =
+  private val IdentityResponseHeaders: Seq[HttpHeader] =
     headers.`Message-Encoding`(Identity.name) :: Nil
 
   def apply[T](e: Source[T, NotUsed])(
@@ -72,35 +61,15 @@ object GrpcResponseHelpers {
       system: ClassicActorSystemProvider): HttpResponse = {
     val responseHeaders = responseHeadersFor(writer)
     try {
-      if ((writer.messageEncoding eq Identity) && writer.contentType == GrpcProtocolNative.contentType) {
-        m match {
-          case frameSerializer: ProtobufFrameSerializer[T @unchecked] =>
-            nativeResponse(writer, frameSerializer.serializeDataFrame(e), responseHeaders)
-          case _ =>
-            writer.encodeDataToResponse(m.serialize(e), responseHeaders, TrailerOkAttribute)
-        }
-      } else {
-        writer.encodeDataToResponse(m.serialize(e), responseHeaders, TrailerOkAttribute)
-      }
+      writer.encodeDataToResponse(GrpcEntityHelpers.outboundDataFrame(e), responseHeaders, TrailerOkAttribute)
     } catch {
       case NonFatal(ex) => status(GrpcEntityHelpers.handleException(ex, eHandler))
     }
   }
 
-  private def responseHeadersFor(writer: GrpcProtocolWriter): immutable.Seq[HttpHeader] =
+  private def responseHeadersFor(writer: GrpcProtocolWriter): Seq[HttpHeader] =
     if (writer.messageEncoding eq Identity) IdentityResponseHeaders
     else headers.`Message-Encoding`(writer.messageEncoding.name) :: Nil
-
-  private def nativeResponse(
-      writer: GrpcProtocolWriter,
-      encodedData: ByteString,
-      responseHeaders: immutable.Seq[HttpHeader]): HttpResponse =
-    new HttpResponse(
-      status = StatusCodes.OK,
-      headers = responseHeaders,
-      entity = HttpEntity(writer.contentType, encodedData),
-      protocol = HttpProtocols.`HTTP/1.1`,
-      attributes = TrailerOkAttributes)
 
   def apply[T](e: Source[T, NotUsed], status: Future[Status])(
       implicit m: ProtobufSerializer[T],
@@ -136,10 +105,10 @@ object GrpcResponseHelpers {
 
   private def response(entity: Source[ChunkStreamPart, NotUsed])(implicit writer: GrpcProtocolWriter) = {
     HttpResponse(
-      headers = immutable.Seq(
+      headers = Seq(
         headers.`Message-Encoding`(writer.messageEncoding.name),
         // Pre-announcing trailers: See https://www.rfc-editor.org/rfc/rfc7230 #Section 4.4
-        headers.`Trailer`(headers.`Status`.name)
+        TrailerHeader(List(headers.`Status`.name))
       ),
       entity = HttpEntity.Chunked(writer.contentType, entity))
   }

@@ -13,6 +13,8 @@
 
 package org.apache.pekko.grpc.internal
 
+import scala.annotation.nowarn
+
 import org.apache.pekko
 import pekko.grpc.GrpcProtocol._
 import pekko.http.scaladsl.model.HttpEntity.{ Chunk, ChunkStreamPart, LastChunk }
@@ -28,43 +30,39 @@ import pekko.http.scaladsl.model.{
 }
 import pekko.util.ByteString
 
-import scala.annotation.nowarn
-import scala.collection.immutable
-
 /**
  * Implementation of the gRPC (`application/grpc+proto`) protocol:
  *
  * Protocol:
- *  - Data frames are encoded to a stream of [[Chunk]] as per the gRPC specification
- *  - Trailer frames are encoded to [[LastChunk]], to be rendered into the underlying HTTP/2 transport
+ *  - Data frames are encoded to a stream of `Chunk` as per the gRPC specification
+ *  - Trailer frames are encoded to `LastChunk`, to be rendered into the underlying HTTP/2 transport
  */
 object GrpcProtocolNative extends AbstractGrpcProtocol("grpc") {
 
   override protected def writer(codec: Codec) =
     AbstractGrpcProtocol.writer(this, codec, encodeFrame(codec, _), encodeDataToResponse(codec))
 
-  override protected def reader(codec: Codec): GrpcProtocolReader =
-    AbstractGrpcProtocol.reader(codec, decodeFrame)
+  override protected def reader(codec: Codec, maxInboundMessageSize: Int): GrpcProtocolReader =
+    AbstractGrpcProtocol.reader(codec, decodeFrame, maxInboundMessageSize = maxInboundMessageSize)
 
   @inline
   private def decodeFrame(@nowarn("msg=is never used") frameType: Int, data: ByteString) = DataFrame(data)
 
   @inline
-  private def encodeFrame(codec: Codec, frame: Frame): ChunkStreamPart =
+  private def encodeFrame(codec: Codec, frame: OutboundFrame): ChunkStreamPart =
     frame match {
-      case DataFrame(data) =>
-        Chunk(AbstractGrpcProtocol.encodeFrameData(codec.compress(data), codec.isCompressed, isTrailer = false))
-      case TrailerFrame(headers) => LastChunk(trailer = headers)
+      case data: OutboundDataFrame => Chunk(AbstractGrpcProtocol.encodeDataFrame(codec, data))
+      case TrailerFrame(headers)   => LastChunk(trailer = headers)
     }
+
+  @inline
   private def encodeDataToResponse(
-      codec: Codec)(data: ByteString, headers: immutable.Seq[HttpHeader], trailer: Trailer): HttpResponse =
+      codec: Codec)(frame: OutboundDataFrame, headers: Seq[HttpHeader], trailer: Trailer): HttpResponse =
     new HttpResponse(
       status = StatusCodes.OK,
       headers = headers,
-      entity = HttpEntity(contentType, encodeDataToFrameBytes(codec, data)),
+      entity = HttpEntity(contentType, AbstractGrpcProtocol.encodeDataFrame(codec, frame)),
       protocol = HttpProtocols.`HTTP/1.1`,
       attributes = Map.empty[AttributeKey[?], Any].updated(AttributeKeys.trailer, trailer))
 
-  private def encodeDataToFrameBytes(codec: Codec, data: ByteString): ByteString =
-    AbstractGrpcProtocol.encodeFrameData(codec.compress(data), codec.isCompressed, isTrailer = false)
 }

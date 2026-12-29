@@ -1,3 +1,12 @@
+<!--
+  Licensed to the Apache Software Foundation (ASF) under one or more
+  license agreements; and to You under the Apache License, version 2.0:
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+  This file is part of the Apache Pekko project, which was derived from Akka.
+-->
+
 # Walkthrough
 
 ## Setting up
@@ -223,7 +232,7 @@ methods to create partial functions that are combined by `concatOrNotFound`.]
 ## Running the server
 
 See the detailed chapters on @ref[sbt](../buildtools/sbt.md#starting-your-pekko-grpc-server-from-sbt), @ref[Gradle](../buildtools/gradle.md#starting-your-pekko-grpc-server-from-gradle)
-and @ref[Maven](../buildtools/maven.md#starting-your-pekko-grpc-server-from-maven) for details on adding the agent.
+and @ref[Maven](../buildtools/maven.md#starting-your-pekko-grpc-server-from-maven) for details on starting your server.
 
 ## Stateful services
 

@@ -13,12 +13,13 @@
 
 package org.apache.pekko.grpc.internal
 
+import java.io.InputStream
+
+import io.grpc.KnownLength
+
 import org.apache.pekko
 import pekko.annotation.InternalApi
 import pekko.util.ByteString
-import io.grpc.KnownLength
-
-import java.io.{ ByteArrayOutputStream, InputStream }
 
 @InternalApi
 private[grpc] object ByteStringUtils {
@@ -34,25 +35,30 @@ private[grpc] object ByteStringUtils {
     val initialBytes = stream.read(buffer, 0, buffer.length)
     val nextByte = if (initialBytes < 0) -1 else stream.read() // Test for EOF
 
-    if (nextByte == -1) {
-      if (initialBytes < 1) pekko.util.ByteString.empty // EOF immediately
-      else {
-        // WARNING: buffer is retained in full below,
-        // which could be problematic if ProtobufSerializer.deserialize keeps a reference to the ByteString
-        pekko.util.ByteString.fromArrayUnsafe(buffer, 0, initialBytes)
-      }
-    } else {
-      val baos = new ByteArrayOutputStream(buffer.length * 2) // To avoid immediate resize
-      baos.write(buffer, 0, initialBytes)
-      baos.write(nextByte)
+    if (nextByte == -1)
+      toByteStringUnsafe(buffer, initialBytes)
+    else {
+      val bsos = new ByteStringOutputStream(buffer.length * 2) // To avoid immediate resize
+      bsos.write(buffer, 0, initialBytes)
+      bsos.write(nextByte)
 
       var bytesRead = stream.read(buffer)
       while (bytesRead >= 0) {
-        baos.write(buffer, 0, bytesRead)
+        bsos.write(buffer, 0, bytesRead)
         bytesRead = stream.read(buffer)
       }
 
-      pekko.util.ByteString.fromArrayUnsafe(baos.toByteArray)
+      bsos.takeByteString()
     }
   }
+
+  def toByteStringUnsafe(buf: Array[Byte], count: Int): ByteString =
+    if (count < 1)
+      ByteString.empty
+    else if (count > (buf.length >> 1))
+      // Most of the buffer is used — reuse it to avoid a copy
+      ByteString.fromArrayUnsafe(buf, 0, count)
+    else
+      // Small read from a large buffer — copy to right-size so the rest can be GC'd
+      ByteString.fromArray(buf, 0, count)
 }

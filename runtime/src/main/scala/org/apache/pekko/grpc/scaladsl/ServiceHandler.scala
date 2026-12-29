@@ -13,22 +13,23 @@
 
 package org.apache.pekko.grpc.scaladsl
 
+import scala.concurrent.Future
+
 import org.apache.pekko
 import pekko.annotation.ApiMayChange
 import pekko.grpc.GrpcProtocol
 import pekko.grpc.internal.{ GrpcProtocolWeb, GrpcProtocolWebText }
 import pekko.http.javadsl.{ model => jmodel }
 import pekko.http.scaladsl.model.{ HttpRequest, HttpResponse, StatusCodes }
-
-import scala.concurrent.Future
+import pekko.http.scaladsl.util.FastFuture
 
 @ApiMayChange
 object ServiceHandler {
 
-  private[scaladsl] val notFound: Future[HttpResponse] = Future.successful(HttpResponse(StatusCodes.NotFound))
+  private[scaladsl] val notFound: Future[HttpResponse] = FastFuture.successful(HttpResponse(StatusCodes.NotFound))
 
   private[scaladsl] val unsupportedMediaType: Future[HttpResponse] =
-    Future.successful(HttpResponse(StatusCodes.UnsupportedMediaType))
+    FastFuture.successful(HttpResponse(StatusCodes.UnsupportedMediaType))
 
   private def matchesVariant(variants: Set[GrpcProtocol])(request: jmodel.HttpRequest) =
     variants.exists(_.mediaTypes.contains(request.entity.getContentType.mediaType))
@@ -38,7 +39,7 @@ object ServiceHandler {
 
   def concatOrNotFound(
       handlers: PartialFunction[HttpRequest, Future[HttpResponse]]*): HttpRequest => Future[HttpResponse] =
-    concat(handlers: _*).orElse { case _ => notFound }
+    concat(handlers *).orElse { case _ => notFound }
 
   def concat(handlers: PartialFunction[HttpRequest, Future[HttpResponse]]*)
       : PartialFunction[HttpRequest, Future[HttpResponse]] =

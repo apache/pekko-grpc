@@ -15,16 +15,17 @@ package org.apache.pekko.grpc.internal
 
 import java.net.{ InetAddress, InetSocketAddress, UnknownHostException }
 
+import scala.concurrent.duration.FiniteDuration
+import scala.concurrent.{ ExecutionContext, Promise }
+import scala.util.{ Failure, Success }
+
+import io.grpc.NameResolver.Listener
+import io.grpc.{ Attributes, EquivalentAddressGroup, NameResolver, Status }
+
 import org.apache.pekko
 import pekko.discovery.ServiceDiscovery.ResolvedTarget
 import pekko.discovery.{ Lookup, ServiceDiscovery }
 import pekko.grpc.GrpcClientSettings
-import io.grpc.{ Attributes, EquivalentAddressGroup, NameResolver, Status }
-import io.grpc.NameResolver.Listener
-
-import scala.concurrent.duration.FiniteDuration
-import scala.concurrent.{ ExecutionContext, Promise }
-import scala.util.{ Failure, Success }
 
 class PekkoDiscoveryNameResolver(
     discovery: ServiceDiscovery,
@@ -43,14 +44,22 @@ class PekkoDiscoveryNameResolver(
     lookup(l)
   }
 
+  /**
+   * Called by grpc-java when the addresses it has may be stale, typically because a connection failed.
+   * The discovery method is asked to resolve again rather than answer from its cache, as a cached
+   * answer may be what led to the failed connection.
+   */
   override def refresh(): Unit =
     listener.future.onComplete {
-      case Success(l) => lookup(l)
+      case Success(l) => lookup(l, discardCache = true)
       case Failure(_) => // We never fail this promise
     }
 
-  def lookup(listener: Listener): Unit = {
-    discovery.lookup(Lookup(serviceName, portName, protocol), resolveTimeout).onComplete {
+  def lookup(listener: Listener): Unit = lookup(listener, discardCache = false)
+
+  private def lookup(listener: Listener, discardCache: Boolean): Unit = {
+    val query = Lookup(serviceName, portName, protocol)
+    discovery.lookup(if (discardCache) query.withDiscardCache else query, resolveTimeout).onComplete {
       case Success(result) =>
         try {
           listener.onAddresses(addresses(result.addresses), Attributes.EMPTY)
@@ -65,16 +74,30 @@ class PekkoDiscoveryNameResolver(
     }
   }
 
+  /**
+   * Resolves each target to an address group. Targets whose host cannot be resolved are skipped,
+   * so that one unresolvable host does not prevent the remaining targets from being used. Only
+   * when every target fails to resolve is the first failure rethrown.
+   */
   @throws[UnknownHostException]
   private def addresses(addresses: Seq[ResolvedTarget]) = {
     import scala.jdk.CollectionConverters._
-    addresses
-      .map(target => {
-        val port = target.port.getOrElse(defaultPort)
+    var firstFailure: Option[UnknownHostException] = None
+    val groups = addresses.flatMap { target =>
+      val port = target.port.getOrElse(defaultPort)
+      try {
         val address = target.address.getOrElse(InetAddress.getByName(target.host))
-        new EquivalentAddressGroup(new InetSocketAddress(address, port))
-      })
-      .asJava
+        Some(new EquivalentAddressGroup(new InetSocketAddress(address, port)))
+      } catch {
+        case e: UnknownHostException =>
+          if (firstFailure.isEmpty) firstFailure = Some(e)
+          None
+      }
+    }
+    firstFailure match {
+      case Some(e) if groups.isEmpty => throw e
+      case _                         => groups.asJava
+    }
   }
 
   override def shutdown(): Unit = ()

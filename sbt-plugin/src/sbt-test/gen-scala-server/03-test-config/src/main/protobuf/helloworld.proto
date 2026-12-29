@@ -27,3 +27,9 @@ message HelloRequest {
 message HelloReply {
     string message = 1;
 }
+
+// Compile generates only the server; both request-bearing overloads remain valid.
+service RpcNameOverload {
+    rpc Close (HelloRequest) returns (HelloReply) {}
+    rpc CloseMethod (HelloReply) returns (HelloReply) {}
+}

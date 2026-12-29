@@ -13,38 +13,80 @@
 
 package org.apache.pekko.grpc.javadsl
 
-import java.util.concurrent.{ CompletableFuture, CompletionStage }
 import java.util.Optional
+import java.util.concurrent.{ CompletableFuture, CompletionStage }
+
+import scala.annotation.nowarn
+import scala.util.control.NonFatal
 
 import org.apache.pekko
 import pekko.NotUsed
 import pekko.actor.ActorSystem
 import pekko.actor.ClassicActorSystemProvider
 import pekko.annotation.InternalApi
+import pekko.grpc.GrpcProtocol.{ GrpcProtocolReader, GrpcProtocolWriter }
 import pekko.grpc._
 import pekko.grpc.internal._
-import pekko.grpc.GrpcProtocol.{ GrpcProtocolReader, GrpcProtocolWriter }
 import pekko.http.javadsl.model.{ HttpEntity, HttpRequest, HttpResponse }
 import pekko.japi.function.{ Function => JFunction }
 import pekko.stream.Materializer
 import pekko.stream.javadsl.Source
 import pekko.util.ByteString
 
-import scala.annotation.nowarn
-import scala.util.control.NonFatal
-
 object GrpcMarshalling {
 
   def negotiated[T](
       req: HttpRequest,
       f: (GrpcProtocolReader, GrpcProtocolWriter) => CompletionStage[T]): Optional[CompletionStage[T]] =
+    negotiated(req, GrpcServerSettings.defaults, f)
+
+  /**
+   * Negotiates the gRPC protocol for a server handler with the given settings.
+   *
+   * The settings carry the handler-scoped configuration (currently the maximum inbound
+   * message size), so that further configuration can be added without another entry point here.
+   */
+  def negotiated[T](
+      req: HttpRequest,
+      settings: GrpcServerSettings,
+      f: (GrpcProtocolReader, GrpcProtocolWriter) => CompletionStage[T]): Optional[CompletionStage[T]] =
     GrpcProtocol
-      .negotiate(req)
+      .negotiate(req, settings)
       .map {
         case (maybeReader, writer) =>
           maybeReader.map(reader => f(reader, writer)).fold[CompletionStage[T]](failure, identity)
       }
       .fold(Optional.empty[CompletionStage[T]])(Optional.of)
+
+  /**
+   * INTERNAL API
+   *
+   * Java API: bounds `response` by the deadline the client asked for in `grpc-timeout`.
+   *
+   * See the scaladsl `GrpcMarshalling.withServerDeadline`. Returns `response` unchanged when
+   * `settings.enforceDeadline` is off.
+   */
+  @InternalApi
+  def withServerDeadline(
+      request: HttpRequest,
+      settings: GrpcServerSettings,
+      response: CompletionStage[HttpResponse],
+      system: ClassicActorSystemProvider,
+      writer: GrpcProtocolWriter): CompletionStage[HttpResponse] =
+    if (!settings.enforceDeadline) response
+    else {
+      import scala.jdk.FutureConverters._
+      implicit val ec: scala.concurrent.ExecutionContext = system.classicSystem.dispatcher
+      val scalaRequest = request.asInstanceOf[pekko.http.scaladsl.model.HttpRequest]
+      scaladsl.GrpcMarshalling
+        .withServerDeadline(scalaRequest, settings,
+          response.asScala.map(_.asInstanceOf[pekko.http.scaladsl.model.HttpResponse]))(
+          system,
+          writer,
+          ec)
+        .map(r => r: HttpResponse)
+        .asJava
+    }
 
   def unmarshal[T](
       data: Source[ByteString, AnyRef],
@@ -105,46 +147,6 @@ object GrpcMarshalling {
       : HttpResponse =
     GrpcResponseHelpers(e.asScala, scalaAnonymousPartialFunction(eHandler))(m, writer, system)
 
-  @InternalApi
-  def handleUnaryResponse[Out](
-      response: CompletionStage[Out],
-      m: ProtobufSerializer[Out],
-      writer: GrpcProtocolWriter,
-      system: ClassicActorSystemProvider,
-      eHandler: JFunction[ActorSystem, JFunction[Throwable, Trailers]]): CompletionStage[HttpResponse] =
-    try {
-      response match {
-        case future: CompletableFuture[?] if future.isDone =>
-          try completedResponse(marshal(completedValue[Out](future), m, writer, system, eHandler))
-          catch {
-            case NonFatal(error) => handleUnaryFailure(error, writer, system, eHandler)
-          }
-        case _ =>
-          response
-            .thenApply(out => marshal(out, m, writer, system, eHandler))
-            .exceptionally(error => GrpcExceptionHandler.standard(error, eHandler, writer, system))
-      }
-    } catch {
-      case NonFatal(error) => handleUnaryFailure(error, writer, system, eHandler)
-    }
-
-  @InternalApi
-  def handleUnaryFailure(error: Throwable): CompletionStage[HttpResponse] =
-    if (NonFatal(error)) failure(error)
-    else throw error
-
-  @InternalApi
-  def handleUnaryFailure(
-      error: Throwable,
-      writer: GrpcProtocolWriter,
-      system: ClassicActorSystemProvider,
-      eHandler: JFunction[ActorSystem, JFunction[Throwable, Trailers]]): CompletionStage[HttpResponse] =
-    if (NonFatal(error)) completedResponse(GrpcExceptionHandler.standard(error, eHandler, writer, system))
-    else throw error
-
-  private def completedResponse(response: HttpResponse): CompletableFuture[HttpResponse] =
-    CompletableFuture.completedFuture(response)
-
   private def failure[R](error: Throwable): CompletableFuture[R] = {
     val future: CompletableFuture[R] = new CompletableFuture()
     future.completeExceptionally(error)
@@ -157,6 +159,4 @@ object GrpcMarshalling {
       case NonFatal(error) => failure(error)
     }
 
-  private def completedValue[T](future: CompletableFuture[?]): T =
-    future.asInstanceOf[CompletableFuture[T]].getNow(null.asInstanceOf[T])
 }

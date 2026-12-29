@@ -67,7 +67,7 @@ abstract class PowerApiSpec(backend: String)
   val server: Http.ServerBinding =
     Http().newServerAt("localhost", 0).bind(GreeterServicePowerApiHandler(new PowerGreeterServiceImpl())).futureValue
 
-  var client: GreeterServiceClient = _
+  var client: GreeterServiceClient = null
 
   after {
     if (client != null && !client.closed.isCompleted) {
@@ -75,8 +75,11 @@ abstract class PowerApiSpec(backend: String)
     }
   }
   override protected def afterAll(): Unit = {
-    server.terminate(3.seconds)
-    super.afterAll()
+    try server.terminate(3.seconds).futureValue
+    finally {
+      TestKit.shutdownActorSystem(system)
+      super.afterAll()
+    }
   }
 
   "The power API" should {

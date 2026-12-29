@@ -24,6 +24,7 @@ import pekko.actor.ActorSystem
 import pekko.discovery.{ Lookup, ServiceDiscovery }
 import pekko.discovery.ServiceDiscovery.{ Resolved, ResolvedTarget }
 import pekko.discovery.config.ConfigServiceDiscovery
+import pekko.testkit.TestKit
 
 import org.scalatest.concurrent.ScalaFutures
 import org.scalatest._
@@ -122,6 +123,114 @@ class GrpcClientSettingsSpec extends AnyWordSpec with Matchers with ScalaFutures
       ActorSystem("test", clientConfig.withFallback(defaultConfig).withFallback(clientWithServiceDiscovery))
     }
 
+    "convert a Java deadline" in {
+      val settings = GrpcClientSettings.connectToServiceAt("host.com", 8080)
+
+      settings.withDeadline(java.time.Duration.ofMillis(1500)).deadline should be(1500.millis)
+      settings.withDeadline(java.time.Duration.ofNanos(1)).deadline should be(1.nano)
+      settings.withDeadline(null: java.time.Duration).deadline should be(Duration.Inf)
+    }
+
+    "treat a Java deadline too long for a FiniteDuration as no deadline" in {
+      val settings = GrpcClientSettings.connectToServiceAt("host.com", 8080)
+
+      settings.withDeadline(java.time.Duration.ofDays(365L * 1000)).deadline should be(Duration.Inf)
+      settings.withDeadline(java.time.Duration.ofSeconds(Long.MaxValue)).deadline should be(Duration.Inf)
+      internal.RequestBuilderImpl.toScalaDeadline(java.time.Duration.ofSeconds(Long.MaxValue)) should be(Duration.Inf)
+    }
+
+    "treat a Java deadline too negative for a FiniteDuration as already expired" in {
+      GrpcClientSettings
+        .connectToServiceAt("host.com", 8080)
+        .withDeadline(java.time.Duration.ofSeconds(Long.MinValue))
+        .deadline should be(Duration.Zero)
+    }
+
+    "default to the same maximum inbound message size as grpc-java" in {
+      GrpcClientSettings.connectToServiceAt("host.com", 8080).maxInboundMessageSize should be(4 * 1024 * 1024)
+    }
+
+    "support overriding the maximum inbound message size" in {
+      GrpcClientSettings
+        .connectToServiceAt("host.com", 8080)
+        .withMaxInboundMessageSize(8388608)
+        .maxInboundMessageSize should be(8388608)
+    }
+
+    "reject a non-positive maximum inbound message size" in {
+      intercept[IllegalArgumentException](
+        GrpcClientSettings.connectToServiceAt("host.com", 8080).withMaxInboundMessageSize(0))
+      intercept[IllegalArgumentException](
+        GrpcClientSettings.connectToServiceAt("host.com", 8080).withMaxInboundMessageSize(-1))
+    }
+
+    "read the maximum inbound message size from config" in {
+      val config = ConfigFactory
+        .parseString("""
+          host = "host.com"
+          port = 8080
+          max-inbound-message-size = 8388608
+        """)
+        .withFallback(sys.settings.config.getConfig("""pekko.grpc.client."*""""))
+
+      GrpcClientSettings.fromConfig(config).maxInboundMessageSize should be(8388608)
+    }
+
+    "fall back on the default maximum inbound message size for a Config without the key" in {
+      // fromConfig(Config) is public API and is called with hand-assembled Configs
+      val config = ConfigFactory
+        .parseString("""
+          host = "host.com"
+          port = 8080
+        """)
+        .withFallback(sys.settings.config.getConfig("""pekko.grpc.client."*""""))
+        .withoutPath("max-inbound-message-size")
+
+      GrpcClientSettings.fromConfig(config).maxInboundMessageSize should be(4 * 1024 * 1024)
+    }
+
+    "default to no request compression" in {
+      GrpcClientSettings.connectToServiceAt("host.com", 8080).compression should be(None)
+    }
+
+    "support setting the request compression" in {
+      val settings = GrpcClientSettings.connectToServiceAt("host.com", 8080)
+      settings.withCompression("gzip").compression should be(Some("gzip"))
+      settings.withCompression("deflate").compression should be(Some("deflate"))
+      settings.withCompression("gzip").withCompression("identity").compression should be(None)
+    }
+
+    "reject an unsupported request compression" in {
+      val e = intercept[IllegalArgumentException] {
+        GrpcClientSettings.connectToServiceAt("host.com", 8080).withCompression("snappy")
+      }
+      e.getMessage should include("snappy")
+    }
+
+    "read the request compression from config" in {
+      val config = ConfigFactory
+        .parseString("""
+          host = "host.com"
+          port = 8080
+          compression = "deflate"
+        """)
+        .withFallback(sys.settings.config.getConfig("""pekko.grpc.client."*""""))
+
+      GrpcClientSettings.fromConfig(config).compression should be(Some("deflate"))
+    }
+
+    "fall back on no request compression for a Config without the key" in {
+      val config = ConfigFactory
+        .parseString("""
+          host = "host.com"
+          port = 8080
+        """)
+        .withFallback(sys.settings.config.getConfig("""pekko.grpc.client."*""""))
+        .withoutPath("compression")
+
+      GrpcClientSettings.fromConfig(config).compression should be(None)
+    }
+
     "use static service discovery for connectToServiceAt" in {
       val settings = GrpcClientSettings.connectToServiceAt("host.com", 8080)
       val resolved = settings.serviceDiscovery.lookup("any", 1.second).futureValue
@@ -165,7 +274,7 @@ class GrpcClientSettingsSpec extends AnyWordSpec with Matchers with ScalaFutures
           GrpcClientSettings.fromConfig("project.WithSpecificConfiguration")(system)
         // We want a good message since missing classpath resources are difficult to debug
         thrown.getMessage should include("certs/no-such-cert.pem")
-      } finally system.terminate()
+      } finally TestKit.shutdownActorSystem(system)
     }
 
     "provide a useful error message if configuration missing" in {
@@ -202,13 +311,13 @@ class GrpcClientSettingsSpec extends AnyWordSpec with Matchers with ScalaFutures
         // that uses the ServiceDiscovery in the ActorSystem
         val settings = GrpcClientSettings.usingServiceDiscovery("a-downstream-service")(actorSystem)
         settings.serviceDiscovery should not be null
-      } finally actorSystem.terminate()
+      } finally TestKit.shutdownActorSystem(actorSystem)
     }
   }
 
   override def afterAll(): Unit = {
+    TestKit.shutdownActorSystem(sys)
     super.afterAll()
-    sys.terminate()
   }
 }
 class FakeServiceDiscovery extends ServiceDiscovery {

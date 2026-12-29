@@ -32,6 +32,33 @@ case class Service(
     scalaCompatConstants: ScalaCompatConstants) {
   def serializers: Seq[Serializer] = (methods.map(_.deserializer) ++ methods.map(_.serializer)).distinct
   def packageDir = packageName.replace('.', '/')
+
+  // These names affect the generated Scala API, not the proto RPC names used for dispatch.
+  def requestMethodName(method: Method): String =
+    methodAliases.get(method.grpcName).fold(method.nameSafe)(_._1)
+
+  def liftedMethodName(method: Method): String =
+    methodAliases.get(method.grpcName).fold(method.nameSafe)(_._2)
+
+  private lazy val methodAliases: Map[String, (String, String)] = {
+    // All streaming inputs erase to Source, regardless of their message type.
+    def erasedParameter(method: Method): Option[String] =
+      if (method.inputStreaming) None else Some(method.inputTypeUnboxed)
+
+    val aliases = for {
+      (name, group) <- methods.groupBy(_.nameSafe).iterator
+      if group.lengthCompare(1) > 0 && group.exists(_.usesReservedMethodNameSuffix) && group.exists(_.name == name)
+      overloads <- group.groupBy(erasedParameter).valuesIterator
+      method <- overloads.iterator
+    } yield {
+      // A proto identifier cannot contain '-'. Its exact RPC spelling makes the Scala alias unique and stable.
+      val alias = s"`$name-rpc-${method.grpcName}`"
+      // Neither RPC owns an ambiguous signature. Keep only request overloads that can be distinguished by input type.
+      val requestName = if (overloads.lengthCompare(1) == 0) name else alias
+      method.grpcName -> (requestName -> alias)
+    }
+    aliases.toMap
+  }
 }
 
 object Service {

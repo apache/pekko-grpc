@@ -43,13 +43,17 @@ class GreeterServer {
   }
 
   public static CompletionStage<ServerBinding> run(ActorSystem sys) throws Exception {
+    return run(sys, 8090);
+  }
+
+  static CompletionStage<ServerBinding> run(ActorSystem sys, int port) throws Exception {
     Materializer mat = SystemMaterializer.get(sys).materializer();
 
     // Instantiate implementation
     GreeterService impl = new GreeterServiceImpl(mat);
 
     return Http.get(sys)
-        .newServerAt("127.0.0.1", 8090)
+        .newServerAt("127.0.0.1", port)
         .bind(GreeterServiceHandlerFactory.create(impl, sys));
   }
 }

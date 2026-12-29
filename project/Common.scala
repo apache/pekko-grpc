@@ -20,6 +20,11 @@ import sbtdynver.DynVerPlugin
 import sbtdynver.DynVerPlugin.autoImport.dynverSonatypeSnapshots
 
 object Common extends AutoPlugin {
+  object autoImport {
+    val checkReleaseNotesPom = taskKey[Unit]("Verify release notes metadata in the generated POM")
+  }
+  import autoImport._
+
   override def trigger = allRequirements
 
   override def requires = JvmPlugin && ApacheSonatypePlugin && DynVerPlugin
@@ -27,6 +32,15 @@ object Common extends AutoPlugin {
   private val consoleDisabledOptions = Seq("-Xfatal-warnings", "-Ywarn-unused", "-Ywarn-unused-import")
 
   val isScala3 = Def.setting(scalaBinaryVersion.value == "3")
+  val isScala38OrLater = Def.setting(CrossVersion.partialVersion(scalaVersion.value).exists {
+    case (3, minor) if minor >= 8 => true
+    case _                        => false
+  })
+
+  private val scala38WarningOptions = Seq(
+    "-Wconf:msg=Implicit parameters should be provided with a `using` clause:silent",
+    "-Wconf:msg=The trailing .* for eta-expansion is unnecessary:silent",
+    "-Wconf:msg=Usage of implicit .* is not accessible here:silent")
 
   override def globalSettings =
     Seq(
@@ -42,6 +56,19 @@ object Common extends AutoPlugin {
         "Apache Pekko gRPC - Support for building streaming gRPC servers and clients on top of Pekko Streams.")
 
   override lazy val projectSettings = Seq(
+    releaseNotesURL := (
+      // Included builds such as benchmark-java do not necessarily define isSnapshot.
+      if (version.value.endsWith("SNAPSHOT")) None
+      else Some(url("https://pekko.apache.org/docs/pekko-grpc/current/release-notes/index.html"))),
+    checkReleaseNotesPom := {
+      val pom = scala.xml.XML.loadFile(makePom.value)
+      val actual = (pom \ "properties" \ "info.releaseNotesUrl").map(_.text)
+      val v = version.value
+      val expected =
+        if (v.endsWith("SNAPSHOT")) Seq.empty
+        else Seq("https://pekko.apache.org/docs/pekko-grpc/current/release-notes/index.html")
+      require(actual == expected, s"Unexpected release notes metadata for $v: $actual (expected $expected)")
+    },
     projectInfoVersion := (if (isSnapshot.value) "snapshot" else version.value),
     scalacOptions ++=
       (if (!isScala3.value)
@@ -52,11 +79,12 @@ object Common extends AutoPlugin {
            "-Xfatal-warnings",
            "-Ywarn-unused",
            "-encoding",
-           "UTF-8")
+           "UTF-8") ++
+         (if (scalaVersion.value.startsWith("2.13.")) Seq("-Xsource:3") else Seq.empty)
        else
          Seq("-unchecked", "-deprecation", "-Werror", "-Wunused:imports", "-encoding", "UTF-8") ++
-         (if (CrossVersion.partialVersion(scalaVersion.value).exists(_._2 < 9)) Seq("-Yfuture-lazy-vals")
-          else Seq.empty)),
+         (if (isScala38OrLater.value) scala38WarningOptions else Seq.empty) ++
+         (if (scalaVersion.value.startsWith("3.3.")) Seq("-Yfuture-lazy-vals") else Seq.empty)),
     Compile / scalacOptions ++=
       (if (!isScala3.value)
          Seq(
@@ -70,9 +98,15 @@ object Common extends AutoPlugin {
            // Generated code for methods/fields marked 'deprecated'
            "-Wconf:msg=Marked as deprecated in proto file:silent",
            "-Wconf:msg=unused import:silent",
+           "-Wconf:msg=transient key .* is excluded from the cache input:silent",
            "-Wconf:cat=feature:silent")),
     Compile / console / scalacOptions ~= (_.filterNot(consoleDisabledOptions.contains)),
     javacOptions ++= List("-Xlint:unchecked", "-Xlint:deprecation"),
+    javacOptions := {
+      val options = javacOptions.value
+      if (isScala38OrLater.value) options.filterNot(_.startsWith("-Xlint")) ++ Seq("-nowarn", "-Xlint:none")
+      else options
+    },
     Compile / compile / javacOptions ++= Seq("--release", "17"),
     Compile / compile / scalacOptions ++= Seq("-release", "17"),
     Test / compile / scalacOptions ++= Seq("-release", "17"),
@@ -100,11 +134,21 @@ object Common extends AutoPlugin {
           "templates")
       }),
     Compile / doc / scalacOptions -= "-Xfatal-warnings",
-    apiURL := Some(
-      url(s"https://pekko.apache.org/api/pekko-grpc/${projectInfoVersion.value}/org/apache/pekko/grpc/index.html")),
+    apiURL := Some(url(s"https://pekko.apache.org/api/pekko-grpc/${projectInfoVersion.value}/")),
     (Test / testOptions) += Tests.Argument(TestFrameworks.ScalaTest, "-oDF"),
     crossScalaVersions := Seq(scala212, scala213, scala3),
-    mimaReportSignatureProblems := true)
+    mimaReportSignatureProblems := true) ++ Seq(Compile, Test).map { config =>
+    config / scalacOptions := {
+      val options = (config / scalacOptions).value
+      if (semanticdbEnabled.value) {
+        // OrganizeImports needs unused-import diagnostics, but must be able to repair them before warnings fail the build.
+        options.filterNot(option =>
+          Set("-Xfatal-warnings", "-Werror").contains(option) ||
+          (option.startsWith("-Wconf:") && option.toLowerCase.contains("unused import"))) :+
+        (if (scalaVersion.value.startsWith("2.12.")) "-Ywarn-unused:imports" else "-Wunused:imports")
+      } else options
+    }
+  }
 
   override lazy val buildSettings = Seq(
     dynverSonatypeSnapshots := true)
