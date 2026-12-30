@@ -14,7 +14,9 @@
 package org.apache.pekko.grpc.internal
 
 import java.net.InetSocketAddress
-import java.util.concurrent.{ LinkedBlockingQueue, TimeUnit }
+import java.util
+import java.util.concurrent.{ Executors, LinkedBlockingQueue, TimeUnit }
+import java.util.concurrent.atomic.AtomicInteger
 
 import org.apache.pekko
 import pekko.actor.ActorSystem
@@ -22,9 +24,9 @@ import pekko.discovery.{ Lookup, ServiceDiscovery }
 import pekko.discovery.ServiceDiscovery.{ Resolved, ResolvedTarget }
 import pekko.grpc.{ GrpcClientSettings, GrpcServiceException }
 import pekko.testkit.TestKit
-import io.grpc.Status
+import io.grpc.{ Attributes, EquivalentAddressGroup, NameResolver, Status }
 import org.scalatest.BeforeAndAfterAll
-import org.scalatest.concurrent.ScalaFutures
+import org.scalatest.concurrent.{ Eventually, ScalaFutures }
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{ Millis, Seconds, Span }
 import org.scalatest.wordspec.AnyWordSpecLike
@@ -48,11 +50,24 @@ class RecordingDiscovery(target: ResolvedTarget) extends ServiceDiscovery {
   }
 }
 
+/**
+ * Answers the first lookup, the one made on start, with the target. Every later lookup gets
+ * what `later` gives, which may also throw.
+ */
+class FirstThenDiscovery(target: ResolvedTarget, later: Lookup => Future[Resolved]) extends ServiceDiscovery {
+  val lookups = new AtomicInteger()
+
+  def lookup(lookup: Lookup, resolveTimeout: FiniteDuration): Future[Resolved] =
+    if (lookups.incrementAndGet() == 1) Future.successful(Resolved(lookup.serviceName, List(target)))
+    else later(lookup)
+}
+
 class PekkoDiscoveryNameResolverSpec
     extends TestKit(ActorSystem())
     with AnyWordSpecLike
     with Matchers
     with ScalaFutures
+    with Eventually
     with BeforeAndAfterAll {
   override def afterAll(): Unit = {
     TestKit.shutdownActorSystem(system)
@@ -119,6 +134,101 @@ class PekkoDiscoveryNameResolverSpec
 
       resolver.refresh()
       discovery.discardCacheFlags.poll(2, TimeUnit.SECONDS) shouldBe true
+    }
+
+    "look the service up again at the refresh interval, bypassing the discovery cache" in {
+      val discovery = new RecordingDiscovery(ResolvedTarget("localhost", Some(4040), None))
+      val scheduler = Executors.newSingleThreadScheduledExecutor()
+      try {
+        val resolver = new PekkoDiscoveryNameResolver(
+          discovery,
+          80,
+          "service",
+          None,
+          None,
+          1.second,
+          Some((20.millis, scheduler)))
+        val updates = new LinkedBlockingQueue[util.List[EquivalentAddressGroup]]()
+        val listener = new NameResolver.Listener {
+          override def onAddresses(servers: util.List[EquivalentAddressGroup], attributes: Attributes): Unit =
+            updates.add(servers)
+          override def onError(error: Status): Unit = ()
+        }
+
+        resolver.start(listener)
+
+        // the lookup made on start may be answered from the cache, the periodic ones may not
+        discovery.discardCacheFlags.poll(2, TimeUnit.SECONDS) shouldBe false
+        discovery.discardCacheFlags.poll(2, TimeUnit.SECONDS) shouldBe true
+        discovery.discardCacheFlags.poll(2, TimeUnit.SECONDS) shouldBe true
+        // each lookup is passed on to the channel
+        (1 to 3).foreach(_ => updates.poll(2, TimeUnit.SECONDS) should not be null)
+
+        resolver.shutdown()
+        // let a lookup that was already running when the resolver shut down finish
+        scheduler.submit((() => ()): Runnable).get(2, TimeUnit.SECONDS)
+        discovery.discardCacheFlags.clear()
+        discovery.discardCacheFlags.poll(200, TimeUnit.MILLISECONDS) shouldBe null
+      } finally scheduler.shutdownNow()
+    }
+
+    def periodicLookupsKeepTheKnownAddresses(later: Lookup => Future[Resolved]): Unit = {
+      val discovery = new FirstThenDiscovery(ResolvedTarget("localhost", Some(4040), None), later)
+      val scheduler = Executors.newSingleThreadScheduledExecutor()
+      try {
+        val resolver = new PekkoDiscoveryNameResolver(
+          discovery,
+          80,
+          "service",
+          None,
+          None,
+          1.second,
+          Some((10.millis, scheduler)))
+        // "addresses" for every onAddresses call, with their number, and "error" for every onError call
+        val events = new LinkedBlockingQueue[String]()
+        val listener = new NameResolver.Listener {
+          override def onAddresses(servers: util.List[EquivalentAddressGroup], attributes: Attributes): Unit =
+            events.add(s"addresses ${servers.size}")
+          override def onError(error: Status): Unit = events.add("error")
+        }
+
+        resolver.start(listener)
+
+        events.poll(2, TimeUnit.SECONDS) shouldBe "addresses 1"
+        // the periodic lookups go on, also after one of them failed
+        eventually(discovery.lookups.get should be >= 5)
+        // and the channel heard of none of them
+        events.poll(100, TimeUnit.MILLISECONDS) shouldBe null
+
+        // a refresh requested by the channel does report what it finds
+        resolver.refresh()
+        events.poll(2, TimeUnit.SECONDS) should not be null
+
+        resolver.shutdown()
+      } finally scheduler.shutdownNow()
+    }
+
+    "keep the known addresses when a periodic lookup fails" in
+    periodicLookupsKeepTheKnownAddresses(_ => Future.failed(new RuntimeException("discovery is down")))
+
+    "keep the known addresses when a periodic lookup finds nothing" in
+    periodicLookupsKeepTheKnownAddresses(lookup => Future.successful(Resolved(lookup.serviceName, Nil)))
+
+    "keep the known addresses when a periodic lookup finds only unresolvable hosts" in
+    periodicLookupsKeepTheKnownAddresses(lookup =>
+      Future.successful(Resolved(lookup.serviceName, List(ResolvedTarget("example.invalid", Some(1234), None)))))
+
+    "keep the known addresses, and keep refreshing, when a periodic lookup throws" in
+    periodicLookupsKeepTheKnownAddresses(_ => throw new RuntimeException("discovery is broken"))
+
+    "not look the service up periodically without a refresh interval" in {
+      val discovery = new RecordingDiscovery(ResolvedTarget("localhost", Some(4040), None))
+      val resolver = new PekkoDiscoveryNameResolver(discovery, 80, "service", None, None, 1.second)
+
+      resolver.start(new NameResolverListenerProbe())
+
+      discovery.discardCacheFlags.poll(2, TimeUnit.SECONDS) shouldBe false
+      discovery.discardCacheFlags.poll(200, TimeUnit.MILLISECONDS) shouldBe null
     }
 
     "support serving a static host/port" in {

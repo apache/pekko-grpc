@@ -19,6 +19,7 @@ package org.apache.pekko.grpc.javadsl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.protobuf.Descriptors.FileDescriptor;
 import com.google.protobuf.WrappersProto;
@@ -144,6 +145,20 @@ public class JavaApiParameterTypesTest {
             .withResolveTimeout(Duration.ofMillis(1500));
 
     assertEquals(1500, settings.resolveTimeout().toMillis());
+  }
+
+  @Test
+  public void clientSettingsAcceptsJavaDiscoveryRefreshInterval() {
+    GrpcClientSettings settings = GrpcClientSettings.connectToServiceAt("localhost", 8080, system);
+
+    assertTrue(settings.discoveryRefreshInterval().isEmpty());
+    assertEquals(
+        30000,
+        settings
+            .withDiscoveryRefreshInterval(Duration.ofSeconds(30))
+            .discoveryRefreshInterval()
+            .get()
+            .toMillis());
   }
 
   private static final class TestServiceDescription implements ServiceDescription {

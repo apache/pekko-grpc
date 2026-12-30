@@ -231,6 +231,47 @@ class GrpcClientSettingsSpec extends AnyWordSpec with Matchers with ScalaFutures
       GrpcClientSettings.fromConfig(config).compression should be(None)
     }
 
+    "default to no periodic discovery refresh" in {
+      GrpcClientSettings.connectToServiceAt("host.com", 8080).discoveryRefreshInterval should be(None)
+    }
+
+    "support setting the discovery refresh interval" in {
+      val settings = GrpcClientSettings.connectToServiceAt("host.com", 8080)
+      settings.withDiscoveryRefreshInterval(30.seconds).discoveryRefreshInterval should be(Some(30.seconds))
+      settings
+        .withDiscoveryRefreshInterval(java.time.Duration.ofSeconds(45))
+        .discoveryRefreshInterval should be(Some(45.seconds))
+    }
+
+    "reject a non-positive discovery refresh interval" in {
+      intercept[IllegalArgumentException](
+        GrpcClientSettings.connectToServiceAt("host.com", 8080).withDiscoveryRefreshInterval(Duration.Zero))
+    }
+
+    "read the discovery refresh interval from config" in {
+      val config = ConfigFactory
+        .parseString("""
+          host = "host.com"
+          port = 8080
+          service-discovery.refresh-interval = 1 minute
+        """)
+        .withFallback(sys.settings.config.getConfig("""pekko.grpc.client."*""""))
+
+      GrpcClientSettings.fromConfig(config).discoveryRefreshInterval should be(Some(1.minute))
+    }
+
+    "fall back on no discovery refresh for a Config without the key" in {
+      val config = ConfigFactory
+        .parseString("""
+          host = "host.com"
+          port = 8080
+        """)
+        .withFallback(sys.settings.config.getConfig("""pekko.grpc.client."*""""))
+        .withoutPath("service-discovery.refresh-interval")
+
+      GrpcClientSettings.fromConfig(config).discoveryRefreshInterval should be(None)
+    }
+
     "use static service discovery for connectToServiceAt" in {
       val settings = GrpcClientSettings.connectToServiceAt("host.com", 8080)
       val resolved = settings.serviceDiscovery.lookup("any", 1.second).futureValue
