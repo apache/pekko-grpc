@@ -55,11 +55,22 @@ object Codecs {
    * @return a codec to compress data frame bodies with: the first supported encoding in the order of the client's
    *         `grpc-accept-encoding` headers, or [[Identity]] if the client specifies no supported encoding.
    */
-  def negotiate(request: jm.HttpRequest): Codec =
-    `Message-Accept-Encoding`
-      .findIn(extractHeaders(request))
-      .collectFirst { case a if supportedByName.contains(a) => supportedByName(a) }
-      .getOrElse(Identity)
+  def negotiate(request: jm.HttpRequest): Codec = {
+    val headers = extractHeaders(request).iterator
+    while (headers.hasNext) {
+      val header = headers.next()
+      if (header.is(`Message-Accept-Encoding`.name)) {
+        val value = header.value()
+        // A single supported value needs no CSV parsing. Otherwise let the header
+        // parser handle lists and whitespace before considering the next field.
+        val selected = supportedByName.get(value).orElse {
+          new `Message-Accept-Encoding`(value).values.find(supportedByName.contains).map(supportedByName)
+        }
+        if (selected.isDefined) return selected.get
+      }
+    }
+    Identity
+  }
 
   /**
    * Determines the `Message-Encoding` specified in a message.
