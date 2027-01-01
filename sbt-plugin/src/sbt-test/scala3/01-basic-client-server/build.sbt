@@ -19,6 +19,9 @@ scalacOptions ++= Seq(
 
 enablePlugins(PekkoGrpcPlugin)
 
+// TODO remove this resolver when Pekko HTTP 2.1.0 is released
+resolvers += Resolver.ApacheMavenStagingRepo
+
 lazy val checkResourceDirectories = taskKey[Unit]("Check that resource directories are unique")
 
 checkResourceDirectories := {

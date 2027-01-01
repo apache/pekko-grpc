@@ -11,6 +11,9 @@ scalaVersion := "2.13.18"
 
 enablePlugins(PekkoGrpcPlugin)
 
+// TODO remove this resolver when Pekko HTTP 2.1.0 is released
+resolvers += Resolver.ApacheMavenStagingRepo
+
 javacOptions += "-Xdoclint:all"
 
 pekkoGrpcGeneratedLanguages := Seq(PekkoGrpc.Java)

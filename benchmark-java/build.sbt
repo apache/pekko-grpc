@@ -9,6 +9,9 @@
 
 enablePlugins(PekkoGrpcPlugin)
 
+// TODO remove this resolver when Pekko HTTP 2.1.0 is released
+resolvers += Resolver.ApacheMavenStagingRepo
+
 scalaVersion := "2.13.18"
 
 run / javaOptions ++= List("-Xms1g", "-Xmx1g", "-XX:+PrintGCDetails", "-XX:+PrintGCTimeStamps")

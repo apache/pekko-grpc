@@ -22,13 +22,15 @@ pekkoGrpc {
 
 repositories {
   mavenLocal()
+  // TODO remove this resolver when Pekko HTTP 2.1.0 is released
+  maven { url 'https://repository.apache.org/content/groups/staging/' }
 }
 
 def scalaFullVersion = "2.13.18"
 def scalaVersion = org.gradle.util.VersionNumber.parse(scalaFullVersion)
 def scalaBinaryVersion = "${scalaVersion.major}.${scalaVersion.minor}"
 def pekkoVersion = "2.1.0"
-def pekkoHttpVersion = "2.0.1"
+def pekkoHttpVersion = "2.1.0"
 
 dependencies {
   implementation "org.apache.pekko:pekko-http-cors_${scalaBinaryVersion}:${pekkoHttpVersion}"

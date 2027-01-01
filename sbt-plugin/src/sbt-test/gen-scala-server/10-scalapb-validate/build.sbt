@@ -19,3 +19,6 @@ libraryDependencies +=
 Compile / PB.targets +=
   scalapb.validate.gen(FlatPackage) -> (Compile / pekkoGrpcCodeGeneratorSettings / target).value
 //#setup
+
+// TODO remove this resolver when Pekko HTTP 2.1.0 is released
+resolvers += Resolver.ApacheMavenStagingRepo

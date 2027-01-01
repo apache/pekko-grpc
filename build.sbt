@@ -32,6 +32,9 @@ commands := commands.value.filterNot { command =>
 
 ThisBuild / reproducibleBuildsCheckResolver := Resolver.ApacheMavenStagingRepo
 
+// TODO remove this resolver when Pekko HTTP 2.1.0 is released
+ThisBuild / resolvers += Resolver.ApacheMavenStagingRepo
+
 // So that gRPC is properly styled
 ThisBuild / apacheSonatypeArtifactNameProcessor := apacheSonatypeArtifactNameProcessor.value.andThen {
   _.replaceAll("Grpc", "gRPC")
