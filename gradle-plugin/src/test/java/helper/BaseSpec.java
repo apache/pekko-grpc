@@ -57,6 +57,8 @@ public abstract class BaseSpec {
                 "}\n" +
                 "repositories {\n" +
                 "    mavenLocal()\n" +
+                // TODO remove this repository when Pekko HTTP 2.1.0 is released
+                "    maven { url 'https://repository.apache.org/content/groups/staging/' }\n" +
                 "}\n" +
                 "project.dependencies {\n" +
                 "    implementation \"com.typesafe.scala-logging:scala-logging_2.13:3.9.2\"\n" +
