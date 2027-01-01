@@ -25,7 +25,7 @@
     <maven-dependency-plugin.version>3.11.0</maven-dependency-plugin.version>
     <maven-exec-plugin.version>3.6.3</maven-exec-plugin.version>
     <pekko.version>2.1.0</pekko.version>
-    <pekko.http.version>2.0.1</pekko.http.version>
+    <pekko.http.version>2.1.0</pekko.http.version>
     <grpc.version>1.86.0</grpc.version> <!-- checked synced by VersionSyncCheckPlugin -->
     <project.encoding>UTF-8</project.encoding>
   </properties>
@@ -45,6 +45,18 @@
       </releases>
       <snapshots>
         <enabled>true</enabled>
+      </snapshots>
+    </repository>
+    <!-- TODO remove this repository when Pekko HTTP 2.1.0 is released -->
+    <repository>
+      <id>apache.staging</id>
+      <name>Apache Staging Repository</name>
+      <url>https://repository.apache.org/content/groups/staging/</url>
+      <releases>
+        <enabled>true</enabled>
+      </releases>
+      <snapshots>
+        <enabled>false</enabled>
       </snapshots>
     </repository>
   </repositories>

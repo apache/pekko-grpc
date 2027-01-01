@@ -27,6 +27,9 @@ scalacOptions ++= List("-unchecked", "-deprecation", "-language:_", "-encoding",
 
 enablePlugins(PekkoGrpcPlugin)
 
+// TODO remove this resolver when Pekko HTTP 2.1.0 is released
+resolvers += Resolver.ApacheMavenStagingRepo
+
 // Java sources are generated here, so protoc also emits gencode for the google/protobuf/*.proto
 // that come in via "protobuf-src". Those classes duplicate the ones in protobuf-java and shadow
 // them on the classpath, so keep them out of the compilation - same as the interop-tests project.
